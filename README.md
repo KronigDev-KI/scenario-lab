@@ -44,6 +44,22 @@ There is one password and no user names. It can only be set on the computer that
 
 The server listens on this computer only. If you open it to your network with `HOST=0.0.0.0`, put a proxy with HTTPS in front, because the password would otherwise travel in the clear.
 
+## In a container
+
+Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
+
+```
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.1.1
+```
+
+Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:
+
+```
+docker exec scenario-lab wget -qO- --header "Content-Type: application/json" --post-data '{"password":"<your password>"}' http://127.0.0.1:7300/api/password
+```
+
+In Podkiln, make a template from the image with port 7300 as a web page. Give its pod a volume at `/data` and the secret variable `LLM_URL`. Seen from a pod, the address of an app is `http://podkiln:7070/e/<secret>`.
+
 ## Languages
 
 The interface and the worlds each come in German and English, chosen separately. The language of a world is set in its draft and cannot change once it lives.
