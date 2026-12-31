@@ -3,8 +3,9 @@ import { config } from './config.ts';
 import { Store } from './db.ts';
 
 const store = await Store.open();
-const { server, stop } = createApp(store);
+const { server, resume, stop } = createApp(store);
 server.listen(config.port, config.host, () => console.log(`Scenario Lab is running: http://${config.host === '0.0.0.0' ? 'localhost' : config.host}:${config.port}`));
+void resume();
 let closing = false;
 for (const s of ['SIGINT', 'SIGTERM'] as const) process.on(s, async () => {
   if (closing) process.exit(1);

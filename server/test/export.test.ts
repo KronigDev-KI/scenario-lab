@@ -7,12 +7,12 @@ import { exportName, exportWorld } from '../src/export.ts';
 import { intervene } from '../src/god.ts';
 import { type Brain, Sim } from '../src/sim.ts';
 import type { World } from '../src/world.ts';
-import { draft, moment } from './fixture.ts';
+import { draft, moment, verdict } from './fixture.ts';
 
 const SECRET = 'http://127.0.0.1:9/e/very-secret';
 const brain: Brain = {
   decide: async (w, p) => { await moment(); return p.placeId === w.places[0]!.id ? { thought: `weg hier ${w.t}`, action: 'go', place: 'Gang' } : { thought: 'zurück', action: 'go', place: 'Raum' }; },
-  judge: async () => [], happen: async () => [], direct: async () => [], reflect: async () => {}, narrate: async () => ({ title: 'Kapitel', text: 'Text', tension: 10, turning: 'Tür' }),
+  judge: async () => verdict(), happen: async () => [], direct: async () => [], reflect: async () => {}, narrate: async () => ({ title: 'Kapitel', text: 'Text', tension: 10, turning: 'Tür' }),
 };
 type Export = { format: string; version: number; world: { title: string; steps: number; branchOf: unknown }; chapters: { title: string; from: { clock: string } }[]; start: World; end: World; steps: { n: number; day: number; clock: string; events: { kind: string; actor: string | null; place: string | null; text: string }[]; people: { name: string; place: string; hunger: number }[]; change: never }[]; memories: { name: string; all: { text: string; clock: string }[] }[] };
 

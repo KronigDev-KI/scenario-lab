@@ -23,10 +23,24 @@ Each step stands on a line of its own:
 |---|---|
 | `n`, `t`, `day`, `clock` | Number and moment of the step |
 | `events` | Everything that happened, with names: `kind`, `actor`, `target`, `place`, `text` and `weight` from 0 to 3 for how much it matters |
-| `people` | Where everybody is after this step, what they do, their mood, health and needs from 0 to 100 |
+| `people` | Where everybody is after this step, what they do, their mood, health and needs from 0 to 100. The living have `state` if something holds them back: `bound`, `locked_in`, `unconscious`, `ill`. The dead have `body`, what one sees and smells of it |
 | `change` | The exact difference to the state before |
 
 The kinds of events are `speech`, `thought`, `move`, `action`, `item`, `fight`, `death`, `sleep`, `relation` (with `delta`), `world` (a twist of the director), `god` (you stepped in) and `system`.
+
+In a full state (`start`, `end` and whatever you compute from `change`) these keys are only there when they are needed:
+
+| Where | Key | Content |
+|---|---|---|
+| Person | `limits` | What comes easily to them, what only under pressure, what never |
+| Person | `bound`, `locked`, `out`, `carriedBy` | Tied up, the place they are locked in, unconscious until this moment, who carries them |
+| Person | `ill` | Poison, illness and wounds at work: `from`, `until`, `harm` per hour, `cause` |
+| Person | `knows`, `seen` | Which deaths they know of, and when they last saw whom |
+| Person | `how` | How somebody died, in the words of the act |
+| Person | `body` | For the dead: hours of decay, how the body lies, who knows where, what is still on it, what was done to it |
+| Thing | `from`, `part`, `state`, `age` | From whose body it is, which part, raw or cooked, how old |
+| Thing | `taint`, `knows` | Poison in it with those who know of it, and who knows whose body it comes from |
+| World | `traps` | What has been prepared and has not gone off yet |
 
 `change` makes up most of the file. If you only want to read what happened, `events` and `people` are enough.
 

@@ -27,10 +27,10 @@ export function Confirm({ children, ask, onYes, className = 'btn quiet danger' }
 }
 
 /** Text that turns into a field when clicked and saves on leaving. */
-export function EditText({ value, onSave, label, rows = 2, max = 400, disabled }: { value: string; onSave: (v: string) => void; label: string; rows?: number; max?: number; disabled?: boolean }) {
+export function EditText({ value, onSave, label, rows = 2, max = 400, disabled, empty }: { value: string; onSave: (v: string) => void; label: string; rows?: number; max?: number; disabled?: boolean; /** Shown while there is no text. */ empty?: string }) {
   const [v, set] = useState(value);
   useEffect(() => set(value), [value]);
-  return <textarea className="edit" aria-label={label} rows={rows} maxLength={max} value={v} disabled={disabled} onChange={(e) => set(e.target.value)} onBlur={() => v.trim() !== value && onSave(v.trim())}
+  return <textarea className="edit" aria-label={label} placeholder={empty} rows={rows} maxLength={max} value={v} disabled={disabled} onChange={(e) => set(e.target.value)} onBlur={() => v.trim() !== value && onSave(v.trim())}
     onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.currentTarget.blur(); } if (e.key === 'Escape') { set(value); requestAnimationFrame(() => (e.target as HTMLElement).blur()); } }} />;
 }
 

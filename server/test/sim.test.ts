@@ -5,11 +5,11 @@ import { Store } from '../src/db.ts';
 import { intervene } from '../src/god.ts';
 import { LlmError, ModelGone } from '../src/llm.ts';
 import { type Brain, Sim } from '../src/sim.ts';
-import { draft, moment } from './fixture.ts';
+import { draft, moment, verdict } from './fixture.ts';
 
 const brain = (over: Partial<Brain> = {}): Brain => ({
   decide: async (w, p) => { await moment(); return p.placeId === w.places[0]!.id ? { thought: 'weg hier', action: 'go', place: 'Gang' } : { thought: 'zurück', action: 'go', place: 'Raum' }; },
-  judge: async () => [], happen: async () => [], direct: async () => [], reflect: async () => {}, narrate: async () => ({ title: 'Kapitel', text: 'Text', tension: 10, turning: '' }), ...over,
+  judge: async () => verdict(), happen: async () => [], direct: async () => [], reflect: async () => {}, narrate: async () => ({ title: 'Kapitel', text: 'Text', tension: 10, turning: '' }), ...over,
 });
 const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f(), 'timed out'); };
 

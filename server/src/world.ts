@@ -1,5 +1,6 @@
 /** The world and its hard rules. No model calls here: everything in this file is deterministic. */
 
+import { aware, type Body, close, dread, letGo, nerve, type Part, rot, rouse } from './body.ts';
 import { type Language, texts } from './i18n/index.ts';
 import type { Setting } from './map.ts';
 
@@ -7,7 +8,7 @@ export const PROPS = ['bed', 'table', 'chair', 'shelf', 'wardrobe', 'crate', 'ba
 export const GROUNDS = ['concrete', 'wood', 'tiles', 'metal', 'carpet', 'grass', 'sand', 'earth', 'water', 'snow', 'stone'] as const;
 export const ITEM_KINDS = ['food', 'drink', 'medicine', 'weapon', 'tool', 'other'] as const;
 /** Everything a person can do. The order gives each move its number in the prompt. */
-export const MOVES = ['say', 'go', 'take', 'give', 'drop', 'hide', 'eat', 'drink', 'sleep', 'search', 'attack', 'wake', 'treat', 'act', 'wait'] as const;
+export const MOVES = ['say', 'go', 'take', 'give', 'drop', 'hide', 'eat', 'drink', 'sleep', 'search', 'attack', 'wake', 'treat', 'act', 'wait', 'carry'] as const;
 export type MoveId = (typeof MOVES)[number];
 export const PACES = ['detailed', 'normal', 'fast'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
@@ -18,23 +19,43 @@ export type Memory = { t: number; text: string; weight: number; turn?: number };
 export type Relation = { value: number; note: string };
 export type Person = {
   id: string; name: string; age: number; role: string; character: string; goal: string; secret: string; voice: string;
-  color: number; placeId: string; needs: Needs; health: number; alive: boolean; diedAt?: number; cause?: string;
+  color: number; placeId: string; needs: Needs; health: number; alive: boolean; diedAt?: number; cause?: string; /** How it happened, in the words of the act. Only for the game master, so that an examination finds what is true. */ how?: string;
   sleeping: boolean; nextAt: number; doing: string; mood: string; plan: string; self: string;
   memories: Memory[]; relations: Record<string, Relation>; reflectedAt: number;
   /** Start of the recent part of the prompt. It moves in jumps, so the text in between only grows. */
   logFrom: number; turn: number;
+  /* Everything below came with 0.3 and is missing in older worlds. */
+  /** What comes easily to this person, what takes pressure, and what they would never do. */
+  limits?: string;
+  /** Tied up. Locked into a place. Unconscious until a moment. */
+  bound?: boolean; locked?: string; out?: number;
+  /** Poison, illness and open wounds: health lost per hour, from one moment to another. A wound names its cause. */
+  ill?: { from: number; until: number; harm: number; cause?: string }[];
+  /** Whom this person knows to be dead: false for remains they could not recognise. When they last saw each of the others. */
+  knows?: Record<string, boolean>; seen?: Record<string, number>;
+  /** The dead and the helpless can be carried. */
+  carriedBy?: string[]; body?: Body;
 };
 export type Place = {
   id: string; name: string; description: string; indoor: boolean; ground: (typeof GROUNDS)[number];
   x: number; y: number; w: number; h: number; props: string[]; exits: string[]; facts: string[]; talk: number; quietUntil: number;
 };
-export type Item = { id: string; name: string; kind: ItemKind; qty: number; placeId: string | null; ownerId: string | null; hiddenBy: string | null };
+export type Item = {
+  id: string; name: string; kind: ItemKind; qty: number; placeId: string | null; ownerId: string | null; hiddenBy: string | null;
+  /** Whose body it comes from, and which part of it. `age` counts hours at room temperature. */
+  from?: string; part?: Part; state?: 'raw' | 'cooked' | 'smoked' | 'dried'; age?: number;
+  /** Poison: it works when somebody eats or drinks this. `knows`: who knows of the poison or of where it comes from. */
+  taint?: { harm: number; by: string | null; /** Who knows that it is poisoned. */ knows: string[] }; /** Who knows whose body it comes from. */ knows?: string[];
+};
+/** Something prepared that goes off later: at a moment, or when somebody enters a place or takes a thing. */
+export type Trap = { id: string; what: string; placeId: string; by: string | null; knows: string[]; at?: number; item?: string; /** What it is made of. */ made?: { name: string; kind: ItemKind }; /** A fire that is still burning. */ fire?: true };
 export type Rules = {
   needs: boolean; death: boolean; director: 0 | 1 | 2; pace: (typeof PACES)[number]; hungerFactor: number; endDay: number | null;
 };
 export type World = {
   language: Language; t: number; startMinute: number; seed: number; premise: string; tone: string; rules: Rules; setting?: Setting;
   people: Person[]; places: Place[]; items: Item[]; nextId: number; lastDirectorAt: number; lastChapterAt: number;
+  traps?: Trap[];
 };
 
 export type EventKind = 'speech' | 'thought' | 'move' | 'action' | 'item' | 'fight' | 'death' | 'sleep' | 'world' | 'god' | 'relation' | 'system';
@@ -86,14 +107,17 @@ export function relate(w: World, from: Person, to: Person, delta: number, note: 
   return { t: w.t, kind: 'relation', placeId: from.placeId, actorId: from.id, targetId: to.id, text: note, delta: r.value - before, weight: Math.abs(delta) >= 20 ? 2 : 1 };
 }
 
-export function hurt(w: World, p: Person, points: number, cause: string): WorldEvent[] {
+/** `look` is what others see of the cause. A poison does not show its name. */
+export function hurt(w: World, p: Person, points: number, cause: string, look = cause): WorldEvent[] {
   if (!p.alive || points <= 0) return [];
   p.health = clamp(p.health - points, w.rules.death ? 0 : 5, 100);
   if (p.health > 0) return [];
-  p.alive = false; p.sleeping = false; p.diedAt = w.t; p.cause = cause; p.doing = texts(w.language).doing.dead; p.nextAt = Number.MAX_SAFE_INTEGER;
+  for (const o of w.people) aware(w, o);
+  letGo(w, p); delete p.bound; delete p.locked; delete p.out; delete p.ill; delete p.body;
+  p.alive = false; p.sleeping = false; p.diedAt = w.t; p.cause = cause; delete p.how; p.doing = texts(w.language).doing.dead; p.nextAt = Number.MAX_SAFE_INTEGER;
   for (const i of itemsOf(w, p.id)) { i.ownerId = null; i.placeId = p.placeId; }
   const where = place(w, p.placeId)?.name ?? '';
-  for (const o of present(w, p.placeId)) if (!o.sleeping) { remember(o, w.t, texts(w.language).memory.died(p.name, cause), 5); o.needs.stress = clamp(o.needs.stress + 35, 0, 100); }
+  for (const o of present(w, p.placeId)) if (!o.sleeping) { aware(w, o)[p.id] = true; remember(o, w.t, texts(w.language).memory.died(p.name, look), 5); o.needs.stress = clamp(o.needs.stress + (30 + 40 * close(o, p.id)) * nerve(o), 0, 100); }
   return [{ t: w.t, kind: 'death', placeId: p.placeId, actorId: p.id, targetId: null, text: texts(w.language).event.dies(p.name, cause, where), weight: 3 }];
 }
 
@@ -102,20 +126,34 @@ export function hurt(w: World, p: Person, points: number, cause: string): WorldE
 const pace = (p: Person, salt: number) => 0.85 + (([...p.id].reduce((a, c) => a * 31 + c.charCodeAt(0), salt) % 7) * 0.05);
 
 export function advance(w: World, to: number): WorldEvent[] {
-  const hours = Math.max(0, to - w.t) / 60;
+  const hours = Math.max(0, to - w.t) / 60, since = w.t, { cause } = texts(w.language);
   const out: WorldEvent[] = [];
-  w.t = Math.max(w.t, to);
   if (!hours) return out;
+  rot(w, hours);
+  w.t = Math.max(w.t, to);
   for (const p of living(w)) {
     const n = p.needs, f = w.rules.hungerFactor;
     n.fatigue = clamp(n.fatigue + (p.sleeping ? -12 : 5 * pace(p, 1)) * hours, 0, 100);
     n.stress = clamp(n.stress - (p.sleeping ? 4 : 1.5) * hours, 0, 100);
-    if (!w.rules.needs) { if (p.health < 100) p.health = clamp(p.health + 0.5 * hours, 0, 100); continue; }
+    // The dead weigh on whoever is with them, up to a point.
+    const grief = p.sleeping ? 0 : dread(w, p) * hours; if (grief) n.stress = Math.max(n.stress, Math.min(85, n.stress + grief));
+    if (p.ill) {
+      const harm = p.ill.reduce((a, i) => a + i.harm * Math.max(0, Math.min(w.t, i.until) - Math.max(since, i.from)) / 60, 0);
+      if (harm && p.ill.some((i) => !i.cause && i.from >= since && i.from < w.t)) { // It begins to work.
+        out.push({ t: w.t, kind: 'action', placeId: p.placeId, actorId: p.id, targetId: null, text: texts(w.language).event.falls(p.name), weight: 2 });
+        if (rouse(w, p)) { remember(p, w.t, texts(w.language).memory.feelsSick, 4); p.nextAt = Math.min(p.nextAt, w.t + 1); }
+        n.stress = clamp(n.stress + 30, 0, 100);
+      }
+      const wound = p.ill.find((i) => i.cause)?.cause;
+      p.ill = p.ill.filter((i) => i.until > w.t); if (!p.ill.length) delete p.ill;
+      if (harm) { out.push(...hurt(w, p, harm, wound ?? cause.poison, wound ? cause.wounds : cause.collapse)); if (!p.alive) continue; }
+    }
+    if (!w.rules.needs) { if (p.health < 100 && !p.ill) p.health = clamp(p.health + 0.5 * hours, 0, 100); continue; }
     n.hunger = clamp(n.hunger + (p.sleeping ? 1.6 : 3) * pace(p, 2) * f * hours, 0, 100);
     n.thirst = clamp(n.thirst + (p.sleeping ? 2.2 : 4.5) * pace(p, 3) * f * hours, 0, 100);
     const loss = (n.hunger >= 100 ? 0.7 : 0) + (n.thirst >= 100 ? 2.2 : 0);
-    if (loss) out.push(...hurt(w, p, loss * hours, n.thirst >= 100 ? texts(w.language).cause.thirst : texts(w.language).cause.hunger));
-    else if (n.hunger < 70 && n.thirst < 70) p.health = clamp(p.health + 0.6 * hours, 0, 100);
+    if (loss) out.push(...hurt(w, p, loss * hours, n.thirst >= 100 ? cause.thirst : cause.hunger));
+    else if (n.hunger < 70 && n.thirst < 70 && !p.ill) p.health = clamp(p.health + 0.6 * hours, 0, 100);
   }
   return out;
 }
@@ -129,9 +167,11 @@ export function useUp(w: World, item: Item, n = 1) {
 export function transfer(w: World, item: Item, n: number, to: { ownerId?: string; placeId?: string; hiddenBy?: string }) {
   const qty = clamp(Math.floor(n), 1, item.qty);
   const dest = { ownerId: to.ownerId ?? null, placeId: to.placeId ?? null, hiddenBy: to.hiddenBy ?? null };
-  const same = w.items.find((i) => i !== item && i.name === item.name && i.kind === item.kind && i.ownerId === dest.ownerId && i.placeId === dest.placeId && i.hiddenBy === dest.hiddenBy);
+  const { id: _, qty: __, placeId: ___, ownerId: ____, hiddenBy: _____, ...rest } = item;
+  // Only what is the same in every respect becomes one pile, so poison and origin never get lost or spread.
+  const same = w.items.find((i) => i !== item && i.name === item.name && i.kind === item.kind && i.from === item.from && i.state === item.state && i.age === item.age && String(i.knows) === String(item.knows) && !i.taint && !item.taint && i.ownerId === dest.ownerId && i.placeId === dest.placeId && i.hiddenBy === dest.hiddenBy);
   if (same) same.qty += qty;
-  else w.items.push({ id: newId(w, 'i'), name: item.name, kind: item.kind, qty, ...dest });
+  else w.items.push({ ...structuredClone(rest), id: newId(w, 'i'), qty, ...dest });
   useUp(w, item, qty);
   return qty;
 }

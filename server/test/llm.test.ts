@@ -72,3 +72,11 @@ test('whoever gives up does not wait, wherever they are', async () => {
   await busy; assert.equal(slow.asked.length, 6); assert.equal(serverAt(slow.url).stats.active, 0);
   for (const m of [slow, starting]) m.close();
 });
+
+test('worlds that share a model leave it alone once somebody has stopped it, until one is started again', async () => {
+  const model = await fakeModel(), question = { system: 's', user: 'u', schema: {} }, since = Date.now(), from = (world: number, at = since) => askFor(world, model.url, () => ask(question), at);
+  await from(1); model.close(); await assert.rejects(from(1), ModelGone);
+  await new Promise((r) => setTimeout(r, 5));
+  await assert.rejects(from(2), ModelGone, 'another one that ran at that moment');
+  await assert.rejects(from(2, Date.now()), (e: Error) => !(e instanceof ModelGone), 'somebody wants it now, so it is asked');
+});

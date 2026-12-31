@@ -2,6 +2,36 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-31
+
+### Added
+
+- Every person has inhibitions of their own: what comes easily to them, what they only do under pressure and what they would never do. They follow from the past, the nature and the secret of the person, can be edited in the draft, in the person panel and for newcomers, and can shift for good when somebody thinks back before sleeping.
+- Free acts have real consequences for others. The game master decides who is hurt, killed, poisoned, tied up, locked in or knocked out, and what happens to the dead, things and places. An explosion can hit everybody in a place and in the ones next to it.
+- Secret and delayed acts: poison works when somebody eats or drinks it, a trap when it is triggered, a fuse when its time is up. A search can find a trap, and a fire burns on until it is put out.
+- People can be tied up, locked in, unconscious or ill. They can do less then, and there are ways out: freeing oneself, being freed, waking up.
+- The dead stay part of the world. Bodies decay by fixed rules that know time, warmth, cold, soil, water and dry air, and in the end bones are left. They can be examined, searched, washed, laid out, covered, hidden, carried, buried, dug up, burnt, put in water and cut up.
+- What is taken from a body becomes a thing with an origin, and it is missing from the body afterwards. Only those who know where meat comes from see it in its name.
+- People only know of a death they saw, found or were told of. They notice when somebody has been missing for long.
+- Worlds that were running go on by themselves after the server was restarted or crashed, with the same goal. This can be switched off in the rules of a world. Worlds that are running during the update to this version go on too.
+- The stage shows the freshly dead, decay, bones, covered and buried bodies, bonds, and bodies that are being carried. The person panel shows the state and the place of a body, and what holds back the living.
+- The export holds the state of every body, and who is tied up, locked in, unconscious or ill.
+
+### Changed
+
+- The prompts no longer call everybody "an ordinary person with inhibitions", and an attack is no longer described as a last resort. Every act is open to everybody, and what counts is what this person would do now. Most people stay ordinary people.
+- The game master decides what an act does before it writes the sentence about it, and the die alone decides whether it works. Text and state agree: whoever dies in the text is dead, where nobody can die no text says so, and things only change hands if the act was about them. Nobody dies in passing: an everyday act harms nobody, and nobody dies of their own act unless they mean to or it goes wrong.
+- Before each move among others, a person first weighs what holds them back. An attack is only among the moves of somebody who would lay hands on others right now, and a weapon only among those of somebody who accepts that the other dies.
+- Sexual violence is told in one plain sentence and nothing more. Its consequences stay.
+- Two acts at the same moment are judged one after the other if they touch the same people or things.
+- A model that does not answer is waited for as long as it takes. Until now a world stopped after a few minutes.
+- A model that somebody stopped on purpose is not woken by any world that was running at that time, not even after a restart. The world says so and waits.
+
+### Fixed
+
+- Somebody who took their own life in the text could be alive afterwards.
+- Everybody who knew a person knew of their death at once, however far away they were.
+
 ## [0.2.0] - 2026-12-31
 
 ### Added

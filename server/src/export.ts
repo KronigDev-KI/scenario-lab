@@ -1,6 +1,7 @@
 /** A whole world as one JSON file, to analyse it or to retell it. The format is described in docs/export.md. */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { bodyLook } from './body.ts';
 import { root } from './config.ts';
 import type { Store } from './db.ts';
 import { apply } from './delta.ts';
@@ -12,6 +13,13 @@ const lab = (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) a
 
 /** Without what a file system does not take. */
 export const exportName = (title: string) => `${title.replace(/[\\/:*?"<>|\p{Cc}]+/gu, ' ').replace(/\s+/g, ' ').trim().replace(/\.+$/, '') || 'world'}.json`;
+
+/** What holds somebody back, or what has become of their body. Only there when there is something to say. */
+function states(w: World, p: World['people'][number]) {
+  if (!p.alive) return { body: bodyLook(w, p) };
+  const list = [...(p.bound ? ['bound'] : []), ...(p.locked === p.placeId ? ['locked_in'] : []), ...((p.out ?? 0) > w.t ? ['unconscious'] : []), ...(p.ill?.some((i) => i.from <= w.t && i.until > w.t) ? ['ill'] : [])];
+  return list.length ? { state: list } : {};
+}
 
 /** Read in small parts, so that a long world does not fill the memory and a running one can go on meanwhile. */
 export async function* exportWorld(store: Store, id: number): AsyncGenerator<string> {
@@ -50,7 +58,7 @@ export async function* exportWorld(store: Store, id: number): AsyncGenerator<str
       out += `${n > 1 ? ',' : ''}\n${JSON.stringify({
         n, ...at(t),
         events: (events.get(n) ?? []).map(({ id: _, step: __, t: when, ...e }) => ({ ...at(when), ...e, place: name(place, e.placeId), actor: name(person, e.actorId), target: name(person, e.targetId) })),
-        people: state.people.map((p) => ({ name: p.name, place: name(place, p.placeId), doing: p.doing, mood: p.mood, alive: p.alive, sleeping: p.sleeping, health: Math.round(p.health), hunger: Math.round(p.needs.hunger), thirst: Math.round(p.needs.thirst), fatigue: Math.round(p.needs.fatigue), stress: Math.round(p.needs.stress) })),
+        people: state.people.map((p) => ({ name: p.name, place: name(place, p.placeId), doing: p.doing, mood: p.mood, alive: p.alive, sleeping: p.sleeping, health: Math.round(p.health), hunger: Math.round(p.needs.hunger), thirst: Math.round(p.needs.thirst), fatigue: Math.round(p.needs.fatigue), stress: Math.round(p.needs.stress), ...states(state, p) })),
         change: patch,
       })}`;
     }

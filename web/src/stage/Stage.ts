@@ -1,6 +1,7 @@
 /** The world as a lit model on a table: land, rooms, supplies and people, drawn from the state alone. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { bodyOf, stageOf } from '../../../server/src/body.ts';
 import { gates, touching } from '../../../server/src/map.ts';
 import type { Person, Place, World } from '../../../server/src/world.ts';
 import { arrange, type Set as Placed } from './arrange.ts';
@@ -136,6 +137,7 @@ export class Stage {
     if (goods !== this.goodsKey) { this.goodsKey = goods; this.supplies(w); }
     for (const [id, f] of this.figures) if (!w.people.some((p) => p.id === id)) { this.scene.remove(f.group); f.dispose(); this.figures.delete(id); }
     for (const p of w.people) this.person(w, p);
+    for (const p of w.people) { const f = this.figures.get(p.id)!, by = p.carriedBy?.[0]; f.carrier = by ? this.figures.get(by) ?? null : null; f.carried = !!f.carrier; }
     this.first = false;
   }
 
@@ -231,9 +233,10 @@ export class Stage {
   private spot(w: World, p: Person, f: Figure): THREE.Vector3 {
     const place = w.places.find((x) => x.id === p.placeId)!, all = this.spots.get(place.id) ?? [], beds = this.beds.get(place.id) ?? [];
     const others = [...this.figures.values()].filter((o) => o !== f && o.placeId === place.id && o.slot >= 0).map((o) => o.slot);
-    const want = p.sleeping && p.alive ? beds.findIndex((_, i) => !others.includes(100 + i)) : -1;
+    const rests = p.sleeping && p.alive && !(p.out! > w.t) && !p.bound && !p.carriedBy;
+    const want = rests ? beds.findIndex((_, i) => !others.includes(100 + i)) : -1;
     if (want >= 0 && f.slot < 100) f.slot = 100 + want;
-    if (f.slot < 0 || (f.slot >= 100 && !(p.sleeping && p.alive))) { f.slot = all.findIndex((_, i) => !others.includes(i)); if (f.slot < 0) f.slot = p.color % all.length; }
+    if (f.slot < 0 || (f.slot >= 100 && !rests)) { f.slot = all.findIndex((_, i) => !others.includes(i)); if (f.slot < 0) f.slot = p.color % all.length; }
     if (f.slot >= 100) { const b = beds[f.slot - 100]!; return this.at(place, b.x, b.z).add(new THREE.Vector3(Math.sin(b.turn) * 0.55, 0, Math.cos(b.turn) * 0.55)); }
     return all[f.slot]!.clone();
   }
@@ -244,9 +247,14 @@ export class Stage {
     if (!f) { f = new Figure(p); this.scene.add(f.group); this.figures.set(p.id, f); }
     const from = f.placeId !== p.placeId ? w.places.find((x) => x.id === f!.placeId) : null;
     if (f.placeId !== p.placeId) { f.placeId = p.placeId; f.slot = -1; }
-    f.sleeping = p.sleeping; if (f.alive !== p.alive) f.setAlive(p.alive);
+    const body = p.alive ? null : bodyOf(w, p);
+    f.sleeping = p.sleeping; f.show({ stage: body ? stageOf(w, p) : null, lies: body?.lies ?? 'open', skull: !!body?.left.skull, bound: p.alive && !!p.bound });
+    // Whoever was carried stays where they were put down, and the dead never walk.
+    if (f.carried && !p.carriedBy?.length && !from) { f.slot = -1; f.goal = f.group.position.clone().setZ(f.group.position.z + 0.2); f.path = p.alive ? [] : [f.goal]; f.laid = !p.alive; return; }
+    if (f.laid && !from && !fresh && !p.alive) return;
+    f.laid = false;
     const old = f.goal.clone(), goal = this.spot(w, p, f); f.goal = goal;
-    if (fresh || this.first) { f.group.position.copy(goal); f.path = []; } else if (from) {
+    if (fresh || this.first || (!p.alive && !p.carriedBy?.length && from)) { f.group.position.copy(goal); f.path = []; } else if (from) {
       const [a, b] = gates(from, w.places.find((x) => x.id === p.placeId)!); f.path = [new THREE.Vector3(a[0] - this.origin.x, 0, a[1] - this.origin.z), new THREE.Vector3(b[0] - this.origin.x, 0, b[1] - this.origin.z), goal];
     } else if (old.distanceToSquared(goal) > 0.01) f.path = [goal];
     if (f.slot >= 100) f.face = this.beds.get(p.placeId)![f.slot - 100]!.turn;
@@ -265,6 +273,8 @@ export class Stage {
     this.v.copy(p); this.v.y += up; this.v.project(this.camera);
     return { x: ((this.v.x + 1) / 2) * this.host.clientWidth, y: ((1 - this.v.y) / 2) * this.host.clientHeight, visible: this.v.z < 1 };
   }
+
+  private at3(f: Figure) { const a = this.project(f.group.position, f.carrier ? 0.35 : f.sleeping || !f.alive ? 0.6 : 1.32); return { ...a, visible: a.visible && !f.gone }; }
 
   private tone = new THREE.Color();
   private light(now: number) {
@@ -299,7 +309,7 @@ export class Stage {
     if (this.focus) { const k = Math.min(1, dt * 4), d = this.camera.position.clone().sub(this.controls.target); this.controls.target.lerp(this.focus, k); if (d.length() > this.zoom) d.multiplyScalar(1 - k * 0.35); this.camera.position.copy(this.controls.target).add(d); }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
-    this.onAnchors([...this.figures].map(([id, f]) => ({ id, ...this.project(f.group.position, f.sleeping || !f.alive ? 0.6 : 1.32) })), this.world.places.map((p) => this.sign(p)));
+    this.onAnchors([...this.figures].map(([id, f]) => ({ id, ...this.at3(f) })), this.world.places.map((p) => this.sign(p)));
   };
   private sign(p: Place): PlaceAnchor {
     const at = (x: number, z: number) => this.project(this.at(p, p.w * x, p.h * z), 0), few = [0.5, 0.25, 0.75], nearest = (l: { x: number; y: number; visible: boolean }[]) => l.sort((a, b) => b.y - a.y);

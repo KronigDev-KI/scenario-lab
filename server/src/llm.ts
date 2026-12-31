@@ -20,7 +20,10 @@ export function tidy(value: string): string {
   const end = Math.max(v.lastIndexOf('. '), v.lastIndexOf('! '), v.lastIndexOf('? '));
   return end > 20 ? v.slice(0, end + 1) : `${v.slice(0, v.lastIndexOf(' '))} …`;
 }
-const tidyAll = (v: unknown): unknown => (typeof v === 'string' ? tidy(v) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v);
+/** Sexual acts are never written out, whoever is talking. The prompts say so, and this holds where the model does it all the same. */
+const EXPLICIT = /(?<!\p{L})(?:penis|vagina|vulva|clitoris|klitoris|erektion|erection|ejakul\p{L}*|ejaculat\p{L}*|orgasm\p{L}*|sperma|semen|masturb\p{L}*|penetrier\p{L}*|brustwarze\p{L}*|nipples?|fickt|(?:dringt|stößt)\s(?:\p{L}+\s){0,3}?in (?:sie|ihn|ihr|ihm)(?!\p{L})|(?:thrusts|pushes|enters)\s(?:\p{L}+\s){0,2}?(?:into )?(?:her|him)(?=\s*(?:[.,;]|$|and\s))|(?:zum|reaches) (?:höhepunkt|climax)|(?:zwischen|between) (?:ihren?|seinen?|her|his) (?:beinen?|schenkeln?|legs|thighs)|(?:spreizt|spreads) (?:ihre|seine|her|his) (?:beine|schenkel|legs))(?!\p{L})/iu;
+export const decent = (v: string) => (EXPLICIT.test(v) ? v.split(/(?<=[.!?…])\s+/).filter((s) => !EXPLICIT.test(s)).join(' ') || '…' : v);
+const tidyAll = (v: unknown): unknown => (typeof v === 'string' ? tidy(decent(v)) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v);
 export type Schema = Record<string, unknown>;
 export type Ask = { system: string; user: string | string[]; schema: Schema; maxTokens?: number; temperature?: number; signal?: AbortSignal; /** Whose thinking this is. The same person of the same world keeps the same place in the cache of the server. */ seat?: string };
 
@@ -32,8 +35,9 @@ export class LlmError extends AppError {
 }
 
 /** Which world is asking and which server it uses. Set once around all work of a world, so that no single question can forget it. */
-const asking = new AsyncLocalStorage<{ world: number; url: string | null }>();
-export const askFor = <T>(world: number, url: string | null, work: () => Promise<T>) => asking.run({ world, url }, work);
+const asking = new AsyncLocalStorage<{ world: number; url: string | null; since: number }>();
+/** `since` is when somebody last wanted this work done, 0 if nobody has since the lab started. A model that was stopped after that is left alone. */
+export const askFor = <T>(world: number, url: string | null, work: () => Promise<T>, since = Date.now()) => asking.run({ world, url, since }, work);
 
 export class ModelGone extends LlmError { constructor() { super('model_gone', false, true); } }
 /** Each family has its own switch for answering without thinking first, and rejects the others. */
@@ -55,6 +59,8 @@ export class Server {
    * model that was up goes away nothing here may ask again on its own: somebody may have stopped it to use the memory.
    */
   private up = false;
+  /** When it went away. Several worlds can share a server, and none of those that ran at that moment may wake it again. */
+  private goneAt = 0;
 
   constructor(url: string) {
     this.base = new URL(url);
@@ -74,6 +80,17 @@ export class Server {
     }
     this.stats.active++;
     try { return await run(); } finally { this.stats.active--; this.queue.shift()?.(); }
+  }
+
+  /**
+   * Whether a server that starts models on demand is there, but the model is not. A preflight is the one question that
+   * Podkiln answers itself without starting anything, and only then with a star. Everybody else counts as awake.
+   */
+  private asleep(signal?: AbortSignal): Promise<boolean> {
+    return new Promise((ok) => {
+      const req = (this.base.protocol === 'https:' ? https : http).request(new URL(this.base.href.replace(/\/$/, '') + '/v1/chat/completions'), { agent: this.agent, method: 'OPTIONS', signal, timeout: 8000 }, (res) => { res.resume(); ok(res.statusCode === 204 && res.headers['access-control-allow-methods'] === '*'); });
+      req.on('timeout', () => req.destroy()); req.on('error', () => ok(false)); req.end();
+    });
   }
 
   private request(path: string, body?: unknown, signal?: AbortSignal, timeout = config.timeoutMs): Promise<{ status: number; text: string }> {
@@ -131,13 +148,15 @@ export class Server {
     return { id_slot: at };
   }
 
-  async ask<T>(a: Ask, world: number | null = null): Promise<T> {
+  async ask<T>(a: Ask, world: number | null = null, since = Date.now()): Promise<T> {
     const wasUp = this.up, { stats } = this;
     return this.slot(async () => {
       let last: Error = new LlmError('model_failed', false);
       for (let attempt = 0; attempt < 4; attempt++) {
         a.signal?.throwIfAborted();
-        if (wasUp && !this.up) throw new ModelGone();
+        if (!this.up && (wasUp || this.goneAt > since)) throw new ModelGone();
+        // A world that goes on by itself after a restart waits for its model instead of waking it: somebody may have stopped it meanwhile.
+        if (!this.up && !since && await this.asleep(a.signal)) throw stats.lastError = null, new LlmError('model_asleep', false, true);
         if (attempt) await sleep(800 * 2 ** attempt, undefined, { signal: a.signal });
         try {
           const res = await this.request('/v1/chat/completions', {
@@ -160,7 +179,7 @@ export class Server {
           if (a.signal?.aborted) throw e;
           last = e instanceof AppError || e instanceof SyntaxError ? e : new LlmError('model_unreachable', true, true, { detail: (e as Error).message }); stats.lastError = errorInfo(last);
           // Not one bad answer, but no server behind the address any more.
-          if (wasUp && last instanceof LlmError && last.outage && last.info.params?.status !== 429) { this.up = false; throw new ModelGone(); }
+          if (wasUp && last instanceof LlmError && last.outage && last.info.params?.status !== 429) { if (this.up) this.goneAt = Date.now(); this.up = false; throw new ModelGone(); }
           if (e instanceof LlmError && !e.retry) break;
         }
       }
@@ -179,4 +198,4 @@ export function serverAt(url: string | null = null): Server {
 }
 // A wrong LLM_URL shows at the start and not with the first question.
 serverAt();
-export const ask = <T>(a: Ask): Promise<T> => { const from = asking.getStore(); return serverAt(from?.url).ask<T>(a, from?.world); };
+export const ask = <T>(a: Ask): Promise<T> => { const from = asking.getStore(); return serverAt(from?.url).ask<T>(a, from?.world, from?.since); };

@@ -1,38 +1,20 @@
 /** The real server, killed in the middle of a run: what anybody thought and remembers has to be there afterwards. */
 import assert from 'node:assert/strict';
-import { type ChildProcess, spawn } from 'node:child_process';
-import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:net';
-import type { AddressInfo } from 'node:net';
-import os from 'node:os';
 import path from 'node:path';
 import { after, test } from 'node:test';
 import { build } from '../src/build.ts';
 import { Store } from '../src/db.ts';
 import type { World } from '../src/world.ts';
 import { draft } from './fixture.ts';
+import { lab } from './lab.ts';
 import { fakeModel } from './model.ts';
 
-const dir = mkdtempSync(path.join(os.tmpdir(), 'lab-restart-')), password = 'test-only-restart';
-let n = 0, server: ChildProcess | null = null;
+const password = 'test-only-restart';
+let n = 0;
 const model = await fakeModel({ slots: 14, delay: 5, answer: (a) => (a.response_format.json_schema.schema.properties?.title ? { title: 'Kapitel', text: 'Text', tension: 10, turning: '' } : { thought: `Gedanke ${++n}`, action: 'wait', plan: `Plan ${n}`, mood: 'wach' }) });
-after(async () => { if (server && server.exitCode === null && !server.signalCode) { server.kill('SIGKILL'); await once(server, 'exit'); } model.close(); rmSync(dir, { recursive: true, maxRetries: 10, retryDelay: 200 }); });
+const { dir, boot, clean } = lab(model.url);
+after(async () => { await clean(); model.close(); });
 
-const freePort = async () => { const s = createServer(); await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok)); const { port } = s.address() as AddressInfo; await new Promise((ok) => s.close(ok)); return port; };
-async function boot() {
-  const port = await freePort();
-  const child = server = spawn(process.execPath, ['server/src/main.ts'], { env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', DATA_DIR: dir, LLM_URL: model.url }, stdio: ['ignore', 'pipe', 'inherit'] });
-  await new Promise<void>((ok, bad) => { child.stdout!.on('data', (d) => String(d).includes('running') && ok()); child.on('exit', () => bad(new Error('the server did not start'))); });
-  let cookie = '';
-  const call = async <T>(method: string, where: string, body?: unknown) => {
-    const r = await fetch(`http://127.0.0.1:${port}/api/${where}`, { method, headers: { cookie, ...(body !== undefined && { 'content-type': 'application/json' }) }, ...(body !== undefined && { body: JSON.stringify(body) }) });
-    cookie = r.headers.get('set-cookie')?.split(';')[0] ?? cookie;
-    assert.equal(r.status, 200, `${method} ${where}`);
-    return await r.json() as T;
-  };
-  return { call, kill: async () => { child.kill('SIGKILL'); await once(child, 'exit'); } };
-}
 type Detail = { step: number; state: World; run: { modelUrl: string | null } };
 type Event = { step: number; kind: string; text: string };
 

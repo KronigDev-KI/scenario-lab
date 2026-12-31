@@ -83,10 +83,10 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'GET drafts/:id': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); return d; }
       case 'PUT drafts/:id': await store.updateDraft(id, await body(req, DraftSchema)); return { ok: true };
       case 'DELETE drafts/:id': await store.deleteDraft(id); return { ok: true };
-      case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = DraftSchema.parse(d.draft); const run = await store.createRun(draft.title, build(draft), draft.modelUrl); (await sim(run)).start(); return { id: run }; }
+      case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = DraftSchema.parse(d.draft); const run = await store.createRun(draft.title, build(draft), draft.modelUrl); await (await sim(run)).start(); return { id: run }; }
       case 'GET runs': return (await Promise.all((await store.runs()).map(async (r) => ({ ...r, running: sims.has(r.id) ? (await sim(r.id)).status.running : false }))));
       case 'GET runs/:id': { const s = await sim(id); return { run: { ...await store.run(id), modelUrl: s.modelUrl }, step: s.step, state: await store.stateAt(id, s.step), status: s.status, index: await store.index(id), chapters: await store.chapters(id), marks: await store.events(id, { step: s.step, minWeight: 2, limit: 1000 }) }; }
-      case 'PATCH runs/:id': await store.rename(id, (await body(req, z.object({ title: z.string().trim().min(1).max(80) }))).title); return { ok: true };
+      case 'PATCH runs/:id': { const b = await body(req, z.object({ title: z.string().trim().min(1).max(80).optional(), resume: z.boolean().optional() })); if (b.title) await store.rename(id, b.title); if (b.resume !== undefined) await store.setResume(id, b.resume); return { ok: true }; }
       case 'DELETE runs/:id': { const s = await sim(id); await s.close(); await store.deleteRun(id); sims.delete(id); return { ok: true }; }
       case 'PUT runs/:id/model': { const { url } = await body(req, z.object({ url: ModelUrl.nullable() })), s = await sim(id); await store.setModelUrl(id, url); await s.useModel(url); return { ok: true }; }
       case 'GET runs/:id/export': {
@@ -99,7 +99,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'GET runs/:id/state': return store.stateAt(id, num('step') ?? 0);
       case 'GET runs/:id/events': return store.events(id, { step: num('step') ?? 1e9, before: num('before'), limit: num('limit'), person: url.searchParams.get('person') ?? undefined });
       case 'GET runs/:id/range': { const from = num('from') ?? 0, to = Math.min(num('to') ?? from, from + 60); const [steps, events] = await Promise.all([store.steps(id, from, to), store.stepEvents(id, from, to)]); return { steps, events }; }
-      case 'POST runs/:id/play': { const b = await body(req, z.object({ hours: z.number().min(1).max(24 * 90).nullable().optional() })); const s = await sim(id); s.start(b.hours ? s.world.t + b.hours * 60 : null); return s.status; }
+      case 'POST runs/:id/play': { const b = await body(req, z.object({ hours: z.number().min(1).max(24 * 90).nullable().optional() })); const s = await sim(id); await s.start(b.hours ? s.world.t + b.hours * 60 : null); return s.status; }
       case 'POST runs/:id/pause': { const s = await sim(id); await s.pause(); return s.status; }
       case 'POST runs/:id/branch': { const b = await body(req, z.object({ step: z.number().int().min(0), title: z.string().trim().min(1).max(80) })); const n = await store.branch(id, b.step, b.title); if (!n) throw new UserError('no_step'); return { id: n }; }
       case 'POST runs/:id/god': await intervene(await sim(id), await body(req, Intervention)); return { ok: true };
@@ -140,5 +140,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       if (!res.headersSent) { res.writeHead(known ? (e.info.code === 'login' ? 401 : 400) : 500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: errorInfo(e) })); } else res.end();
     }
   });
-  return { server, /** All worlds at once: whoever stops the server does not wait long. */ stop: () => Promise.allSettled([...sims.values()].map(async (s) => (await s).close())) };
+  /** Worlds that lived when the server went down go on by themselves, with the same goal. One that cannot does not keep the others from it. */
+  const resume = async () => { for (const { id, stopAt } of await store.interrupted()) await sim(id).then((s) => s.start(stopAt, true)).catch((e) => console.error(`run ${id}:`, (e as Error).message)); };
+  return { server, resume, /** All worlds at once: whoever stops the server does not wait long. */ stop: () => Promise.allSettled([...sims.values()].map(async (s) => (await s).close())) };
 }

@@ -31,12 +31,14 @@ The first visit asks you to choose a password. After that the app opens only wit
 - **Live or time-lapse.** The pace decides how much world time passes per decision. *Run until …* stops at a chosen moment.
 - **Jump anywhere.** Drag the timeline. The stage, the people and the log show that exact moment.
 - **Branch.** Step back, branch off and try something else. The original stays as it is.
-- **Step in.** Trigger events, whisper thoughts, add or remove things and people, change relations, needs and rules.
+- **Step in.** Trigger events, whisper thoughts, add or remove things and people, change inhibitions, relations, needs and rules, free somebody or bring them back to life.
 - **Read.** Every thought, word and act is in the log. Every few hours of world time a chapter sums up what happened.
 - **Export.** The download button saves a whole world as one file, to analyse it or to make a film of it. What is in it: [docs/export.md](docs/export.md).
 - **Run several worlds at once.** They share one model, or a world gets [a model of its own](#several-worlds).
 
 The stage shows what the texts say: places lie the way they are connected, two steel doors in a description are two steel doors in the wall, and an island has a sea around it. The whole interface takes on the light of the hour in the world.
+
+People decide freely, also for the worst: whether somebody lies, steals, kills or gives up depends on who they are and what they are going through. Each has inhibitions of their own, and whatever they do has consequences for everybody it reaches. The dead stay where they are until somebody moves them, and they decay. Violence is told plainly, sexual acts are never written out, and nobody gets instructions for weapons or poison.
 
 Everybody in a world is an adult. The server enforces this for every person.
 
@@ -51,7 +53,7 @@ The server listens on this computer only. If you open it to your network with `H
 Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
 
 ```
-docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.2.0
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.3.0
 ```
 
 Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:
@@ -103,11 +105,17 @@ Worlds can run at the same time. Two slots are kept for chapters and events, all
 
 The slots are separate, the speed is not: on one server at most six people think at once (`LLM_CONCURRENCY`), whichever world they belong to. To give a world its full speed, start a second model server and enter its address under *Its own model*, in the draft or later in the rules of the world. The change counts from the next decision on. Leave it empty and the world uses `LLM_URL`. Designing a new world always uses `LLM_URL`, and `LLM_CA` and `LLM_INSECURE_TLS` count for every address.
 
-If somebody stops the model while a world is running, the world pauses. It does not wake the model again until you press *Bring to life*.
+If somebody stops the model while a world is running, the world pauses. It does not wake the model again until you press *Bring to life*, not even after a restart of the lab. If the model is only not ready yet, the world waits and goes on as soon as it answers.
 
 ## Data
 
-Worlds are kept in `data/`, an embedded Postgres. Everything anybody thinks, remembers and plans is saved with every step, so it outlives a restart of the lab, of the model and even a crash. After a restart the worlds stand still until you press *Bring to life*. Delete the folder to start fresh, which also removes the password. How it all works: [docs/design.md](docs/design.md).
+Worlds are kept in `data/`, an embedded Postgres. Everything anybody thinks, remembers and plans is saved with every step, so it outlives a restart of the lab, of the model and even a crash. Delete the folder to start fresh, which also removes the password. How it all works: [docs/design.md](docs/design.md).
+
+### After a restart
+
+Worlds that were running go on by themselves after a restart or a crash of the lab, with the same goal if you chose one under *Run until …*. Paused worlds stay paused. You can switch this off for a world in its rules. There is no time limit: a world ends when everybody is dead or its goal is reached.
+
+A model that somebody stopped is never woken by a world on its own. If it goes away while a world is running, the world stands still until you press *Bring to life*. If it was stopped while the lab was down, the world waits and goes on as soon as the model runs again; with Podkiln the lab can tell without starting it. Any other server is simply asked again until it answers.
 
 ## Changes and license
 

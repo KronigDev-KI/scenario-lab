@@ -33,19 +33,25 @@ function OwnModel({ id, url, onSaved }: { id: number; url: string | null; onSave
   return <ModelField value={v} onChange={set} onDone={() => void save()} />;
 }
 
-export function God({ w, act, id, modelUrl, onModel }: { w: World; act: Act; id: number; modelUrl: string | null; onModel: (url: string | null) => void }) {
+/** Whether this world goes on by itself after the server was down. */
+function Resume({ id, on, onSaved }: { id: number; on: boolean; onSaved: (on: boolean) => void }) {
+  const t = useT().rules, run = useAct();
+  return <div className="own-model"><label className="check"><input type="checkbox" checked={on} aria-describedby="resume-help" onChange={async (e) => { const next = e.target.checked; onSaved(next); if (!await run(() => api.setResume(id, next))) onSaved(!next); }} />{t.resume}</label><small id="resume-help">{t.resumeHelp}</small></div>;
+}
+
+export function God({ w, act, id, modelUrl, onModel, resume, onResume }: { w: World; act: Act; id: number; modelUrl: string | null; onModel: (url: string | null) => void; resume: boolean; onResume: (on: boolean) => void }) {
   const ui = useT(), t = ui.god, [tab, setTab] = useState<Tab | null>(null), [text, setText] = useState(''), [busy, setBusy] = useState(false), [where, setWhere] = useState(w.places[0]!.id);
-  const [n, setN] = useState({ name: '', age: 35, role: '', character: '', goal: '', secret: '' });
+  const [n, setN] = useState({ name: '', age: 35, role: '', character: '', goal: '', limits: '', secret: '' });
   const place = w.places.some((p) => p.id === where) ? where : w.places[0]!.id;
   const Places = <select className="field small" aria-label={ui.editor.place} value={place} onChange={(e) => setWhere(e.target.value)}>{w.places.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>;
   const toggle = (x: Tab) => setTab(tab === x ? null : x);
   return <div className="god-dock">
     {tab === 'item' && <div className="god-more"><h3>{t.itemTitle}</h3>{Places}<GiveItem label={t.put} onGive={(name, kind, qty) => act({ type: 'item', name, kind, qty, placeId: place }, t.putDone(name))} /></div>}
-    {tab === 'person' && <form className="god-more newcomer" onSubmit={async (e) => { e.preventDefault(); if (await act({ type: 'arrive', ...n, placeId: place }, t.arrived(n.name))) { setN({ name: '', age: 35, role: '', character: '', goal: '', secret: '' }); setTab(null); } }}><h3>{t.personTitle}</h3>
+    {tab === 'person' && <form className="god-more newcomer" onSubmit={async (e) => { e.preventDefault(); if (await act({ type: 'arrive', ...n, placeId: place }, t.arrived(n.name))) { setN({ name: '', age: 35, role: '', character: '', goal: '', limits: '', secret: '' }); setTab(null); } }}><h3>{t.personTitle}</h3>
       <div className="row"><input required className="field small grow" placeholder={ui.editor.name} aria-label={ui.editor.name} maxLength={24} value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} /><input required className="field small num" type="number" min={18} max={110} aria-label={ui.editor.age} value={n.age} onChange={(e) => setN({ ...n, age: Number(e.target.value) })} />{Places}</div>
       <input required className="field small" placeholder={t.role} aria-label={ui.editor.role} maxLength={80} value={n.role} onChange={(e) => setN({ ...n, role: e.target.value })} /><input required className="field small" placeholder={t.character} aria-label={ui.editor.character} maxLength={400} value={n.character} onChange={(e) => setN({ ...n, character: e.target.value })} />
-      <input required className="field small" placeholder={t.goal} aria-label={ui.editor.goal} maxLength={300} value={n.goal} onChange={(e) => setN({ ...n, goal: e.target.value })} /><div className="row"><input className="field small grow" placeholder={ui.editor.secret} aria-label={ui.editor.secret} maxLength={300} value={n.secret} onChange={(e) => setN({ ...n, secret: e.target.value })} /><button type="submit" className="btn small">{t.letIn}</button></div></form>}
-    {tab === 'rules' && <div className="god-more"><h3>{ui.rules.title}</h3><RulesForm rules={w.rules} onChange={(r) => void act({ type: 'rules', ...r })} /><OwnModel key={id} id={id} url={modelUrl} onSaved={onModel} /></div>}
+      <input required className="field small" placeholder={t.goal} aria-label={ui.editor.goal} maxLength={300} value={n.goal} onChange={(e) => setN({ ...n, goal: e.target.value })} /><input className="field small" placeholder={t.limits} aria-label={ui.editor.limits} maxLength={400} value={n.limits} onChange={(e) => setN({ ...n, limits: e.target.value })} /><div className="row"><input className="field small grow" placeholder={ui.editor.secret} aria-label={ui.editor.secret} maxLength={300} value={n.secret} onChange={(e) => setN({ ...n, secret: e.target.value })} /><button type="submit" className="btn small">{t.letIn}</button></div></form>}
+    {tab === 'rules' && <div className="god-more"><h3>{ui.rules.title}</h3><RulesForm rules={w.rules} onChange={(r) => void act({ type: 'rules', ...r })} /><Resume id={id} on={resume} onSaved={onResume} /><OwnModel key={id} id={id} url={modelUrl} onSaved={onModel} /></div>}
     <form className="god-bar" onSubmit={async (e) => { e.preventDefault(); if (!text.trim() || busy) return; setBusy(true); if (await act({ type: 'event', text: text.trim() })) setText(''); setBusy(false); }}>
       <CloudLightning size={18} aria-hidden /><input placeholder={t.placeholder} aria-label={t.label} maxLength={600} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
       <button type="submit" className="btn primary small" aria-label={t.send} disabled={!text.trim() || busy}><Send size={16} className="only-small" /><span>{busy ? t.sending : t.send}</span></button>

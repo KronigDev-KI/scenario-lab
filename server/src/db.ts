@@ -7,7 +7,7 @@ import { furnish, layout } from './map.ts';
 import type { Chapter } from './mind.ts';
 import type { World, WorldEvent } from './world.ts';
 
-export type Run = { id: number; title: string; createdAt: string; updatedAt: string; step: number; t: number; startMinute: number; parentId: number | null; parentStep: number | null; people: number; alive: number };
+export type Run = { id: number; title: string; createdAt: string; updatedAt: string; step: number; t: number; startMinute: number; parentId: number | null; parentStep: number | null; people: number; alive: number; /** Goes on by itself after a restart of the server. */ resume: boolean };
 export type StoredEvent = WorldEvent & { id: number; step: number };
 export type StoredChapter = Chapter & { id: number; t0: number; t1: number; step: number };
 const KEYFRAME = 40;
@@ -18,7 +18,10 @@ export class Store {
 
   static async open(dir: string | null = path.join(config.dataDir, 'pg')) {
     if (dir) mkdirSync(dir, { recursive: true });
-    const pg = dir ? new PGlite(dir) : new PGlite();
+    return Store.prepare(dir ? new PGlite(dir) : new PGlite());
+  }
+  /** Brings a database of any earlier version up to this one. */
+  static async prepare(pg: PGlite) {
     await pg.exec(`
       create table if not exists drafts (id serial primary key, idea text not null, draft jsonb not null, updated_at timestamptz not null default now());
       create table if not exists runs (id serial primary key, title text not null, created_at timestamptz not null default now(), updated_at timestamptz not null default now(),
@@ -32,6 +35,13 @@ export class Store {
         title text not null, text text not null, tension int not null, turning text not null);
       create table if not exists format (version int not null);
       alter table runs add column if not exists model_url text;`);
+    // Before 0.3 nobody noted which worlds were running. Those that took a step just before the update were.
+    const noted = (await pg.query(`select 1 from information_schema.columns where table_name = 'runs' and column_name = 'running'`)).rows.length > 0;
+    await pg.exec(`
+      alter table runs add column if not exists running boolean not null default false;
+      alter table runs add column if not exists stop_at int;
+      alter table runs add column if not exists resume boolean not null default true;`);
+    if (!noted) await pg.exec(`update runs set running = true where alive > 0 and step > 0 and updated_at > now() - interval '15 minutes'`);
     const store = new Store(pg);
     await store.upgrade();
     return store;
@@ -71,7 +81,7 @@ export class Store {
   draft = async (id: number) => (await this.rows<{ id: number; idea: string; draft: unknown }>('select id, idea, draft from drafts where id = $1', [id]))[0];
   deleteDraft = (id: number) => this.rows('delete from drafts where id = $1', [id]);
 
-  private static cols = `id, title, created_at as "createdAt", updated_at as "updatedAt", step, t, start_minute as "startMinute", people, alive, parent_id as "parentId", parent_step as "parentStep"`;
+  private static cols = `id, title, created_at as "createdAt", updated_at as "updatedAt", step, t, start_minute as "startMinute", people, alive, parent_id as "parentId", parent_step as "parentStep", resume`;
   runs = () => this.rows<Run>(`select ${Store.cols} from runs order by updated_at desc`);
   run = async (id: number) => (await this.rows<Run>(`select ${Store.cols} from runs where id = $1`, [id]))[0];
   rename = (id: number, title: string) => this.rows('update runs set title = $2 where id = $1', [id, title]);
@@ -80,6 +90,16 @@ export class Store {
   /** The address of a model server can hold a secret, so it stays out of every list and every export. */
   modelUrl = async (id: number) => (await this.rows<{ url: string | null }>('select model_url as url from runs where id = $1', [id]))[0]?.url ?? null;
   setModelUrl = (id: number, url: string | null) => this.rows('update runs set model_url = $2 where id = $1', [id, url]);
+
+  /** Whether a world lives right now, and until when. Written down at once, so it survives a crash. */
+  setRunning = (id: number, running: boolean, stopAt: number | null) => this.rows('update runs set running = $2, stop_at = $3 where id = $1', [id, running, stopAt]);
+  setResume = (id: number, on: boolean) => this.rows('update runs set resume = $2 where id = $1', [id, on]);
+  /** The worlds that lived when the server went down. */
+  interrupted = async () => {
+    // Whoever stays still now does not start at some later restart either.
+    await this.rows('update runs set running = false, stop_at = null where running and not resume');
+    return this.rows<{ id: number; stopAt: number | null }>('select id, stop_at as "stopAt" from runs where running order by id');
+  };
 
   async createRun(title: string, w: World, modelUrl: string | null = null) {
     const id = (await this.rows<{ id: number }>('insert into runs (title, start_minute, people, alive, t, model_url) values ($1,$2,$3,$3,$4,$5) returning id', [title, w.startMinute, w.people.length, w.t, modelUrl]))[0]!.id;
@@ -135,7 +155,7 @@ export class Store {
     const state = await this.stateAt(runId, n);
     if (!state) return null;
     return this.pg.transaction(async (tx) => {
-      const id = (await tx.query<{ id: number }>('insert into runs (title, start_minute, people, alive, step, t, parent_id, parent_step, model_url) select $1,$2,$3,$4,$5,$6,$7,$5, model_url from runs where id = $7 returning id',
+      const id = (await tx.query<{ id: number }>('insert into runs (title, start_minute, people, alive, step, t, parent_id, parent_step, model_url, resume) select $1,$2,$3,$4,$5,$6,$7,$5, model_url, resume from runs where id = $7 returning id',
         [title, state.startMinute, state.people.length, state.people.filter((p) => p.alive).length, n, state.t, runId])).rows[0]!.id;
       await tx.query('insert into steps select $1, n, t, patch, state from steps where run_id = $2 and n <= $3', [id, runId, n]);
       await tx.query('insert into events (run_id, step, t, kind, place_id, actor_id, target_id, text, weight, quiet, delta) select $1, step, t, kind, place_id, actor_id, target_id, text, weight, quiet, delta from events where run_id = $2 and step <= $3 order by id', [id, runId, n]);

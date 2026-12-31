@@ -41,7 +41,7 @@ export function RunView({ id }: { id: number }) {
       <main className="scene">
         <StageView top={64} inset={run.isPast ? 28 : 92} world={w} events={run.look.events} selected={person} onSelect={setPerson} thinking={run.isPast ? [] : run.status.thinking} />
         {(run.status.error || !run.connected) && <p className="notice" role="alert">{!run.connected ? t.run.disconnected : `${errorText(t, run.status.error!)}${run.status.retrying ? ` ${t.run.retrying}` : ''}`}</p>}
-        {!run.isPast && run.info && <God w={w} act={act} id={id} modelUrl={run.info.modelUrl} onModel={(modelUrl) => run.setInfo((i) => i && { ...i, modelUrl })} />}
+        {!run.isPast && run.info && <God w={w} act={act} id={id} modelUrl={run.info.modelUrl} onModel={(modelUrl) => run.setInfo((i) => i && { ...i, modelUrl })} resume={run.info.resume} onResume={(resume) => run.setInfo((i) => i && { ...i, resume })} />}
       </main>
       <aside className="panel">
         {person ? <PersonPanel key={person} w={w} id={person} act={act} locked={run.isPast} onBack={() => setPerson(null)} onPerson={setPerson} /> : <>
