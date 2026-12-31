@@ -5,6 +5,8 @@ import { layout, SETTINGS } from './map.ts';
 import { GROUNDS, ITEM_KINDS, PACES, PROPS, type World, connect, newId } from './world.ts';
 
 const s = (max: number) => z.string().trim().max(max);
+/** Address of a model server that only one world uses. */
+export const ModelUrl = s(500).refine((v) => { const u = URL.canParse(v) ? new URL(v) : null; return !!u && /^https?:$/.test(u.protocol) && !u.search && !u.hash; }, 'model_url');
 export const DraftSchema = z.object({
   language: z.enum(LANGUAGES),
   title: s(80).min(1), premise: s(2000).min(1), tone: s(200), startMinute: z.number().int().min(0).max(1439), setting: z.enum(SETTINGS).optional(),
@@ -12,6 +14,7 @@ export const DraftSchema = z.object({
   places: z.array(z.object({ name: s(40).min(1), description: s(400), indoor: z.boolean(), ground: z.enum(GROUNDS), size: z.number().int().min(1).max(3), props: z.array(z.enum(PROPS)).max(16), exits: z.array(s(40)), facts: z.array(s(200)) })).min(1).max(16),
   people: z.array(z.object({ name: s(24).min(1), age: z.number().int().min(18).max(110), role: s(80), character: s(400), goal: s(300), secret: s(300), voice: s(200), place: s(40) })).min(1).max(24),
   items: z.array(z.object({ name: s(40).min(1), kind: z.enum(ITEM_KINDS), qty: z.number().int().min(1).max(999), place: s(40), hidden: z.boolean() })).max(80),
+  modelUrl: ModelUrl.optional(),
   relations: z.array(z.object({ from: s(24), to: s(24), value: z.number().min(-100).max(100), note: s(200) })).max(300),
 }).superRefine((d, c) => {
   for (const [key, list] of [['people', d.people], ['places', d.places]] as const) {

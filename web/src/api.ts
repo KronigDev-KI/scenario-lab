@@ -9,7 +9,7 @@ import type { Status } from '../../server/src/sim.ts';
 import type { World } from '../../server/src/world.ts';
 
 export type RunInfo = Run & { running: boolean };
-export type RunDetail = { run: Run; step: number; state: World; status: Status; index: number[]; chapters: StoredChapter[]; marks: StoredEvent[] };
+export type RunDetail = { run: Run & { modelUrl: string | null }; step: number; state: World; status: Status; index: number[]; chapters: StoredChapter[]; marks: StoredEvent[] };
 export type DraftInfo = { id: number; idea: string; title: string; people: number };
 export type ModelStatus = { online: boolean; model: string | null; tokensPerSecond: number; active: number; waiting: number; lastError: ErrorInfo | null };
 
@@ -31,13 +31,14 @@ export type SessionState = { state: 'in' | 'out' } | { state: 'setup'; here: boo
 export const api = {
   session: () => call<SessionState>('GET', 'session'), login: (password: string) => call('POST', 'session', { password }), logout: () => call('DELETE', 'session'),
   setPassword: (password: string) => call('POST', 'password', { password }), changePassword: (current: string, next: string) => call('PUT', 'password', { current, next }),
-  status: () => call<ModelStatus>('GET', 'status'),
+  status: (run?: number) => call<ModelStatus>('GET', run ? `status?run=${run}` : 'status'),
   runs: () => call<RunInfo[]>('GET', 'runs'), run: (id: number) => call<RunDetail>('GET', `runs/${id}`),
   drafts: () => call<DraftInfo[]>('GET', 'drafts'), draft: (id: number) => call<{ id: number; idea: string; draft: DraftInput }>('GET', `drafts/${id}`),
   saveDraft: (id: number, d: DraftInput) => call('PUT', `drafts/${id}`, d), deleteDraft: (id: number) => call('DELETE', `drafts/${id}`),
   startDraft: (id: number) => call<{ id: number }>('POST', `drafts/${id}/start`),
   deleteRun: (id: number) => call('DELETE', `runs/${id}`), rename: (id: number, title: string) => call('PATCH', `runs/${id}`, { title }),
   play: (id: number, hours: number | null = null) => call<Status>('POST', `runs/${id}/play`, { hours }), pause: (id: number) => call<Status>('POST', `runs/${id}/pause`),
+  setModel: (id: number, url: string | null) => call('PUT', `runs/${id}/model`, { url }), exportUrl: (id: number) => `/api/runs/${id}/export`,
   branch: (id: number, step: number, title: string) => call<{ id: number }>('POST', `runs/${id}/branch`, { step, title }),
   god: (id: number, a: Intervention) => call('POST', `runs/${id}/god`, a),
   state: (id: number, step: number) => call<World>('GET', `runs/${id}/state?step=${step}`),

@@ -1,6 +1,6 @@
 {
   "name": "scenario-lab",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "AI people live on their own in any world you describe. Watch, rewind and step in.",
   "license": "MIT",
   "repository": "github:KronigDev-KI/scenario-lab",
@@ -16,7 +16,7 @@
     "build": "vite build web",
     "check": "tsc --noEmit",
     "password": "node server/tools/reset-login.ts",
-    "test": "node --test server/test/*.test.ts"
+    "test": "node --test --test-timeout=60000 server/test/*.test.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",

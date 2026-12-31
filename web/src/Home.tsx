@@ -1,4 +1,4 @@
-import { ArrowRight, Minus, Plus, Trash2 } from 'lucide-react';
+import { ArrowRight, Download, Minus, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clockOf, dayOf, type World } from '../../server/src/world.ts';
 import { castOf } from '../../server/src/cast.ts';
@@ -46,7 +46,7 @@ export function Home() {
         </form>
         {!stage && <div className="ideas">{t.home.ideas.map(([name, text, n]) => <button type="button" key={name} className="btn" onClick={() => { setIdea(text); setCount(n); }}>{name}</button>)}</div>}
       </section>
-      {!!runs?.length && <section className="list"><h2>{t.home.worlds}</h2><ul>{runs.map((r) => <li key={r.id} className={r.id === show?.run.id ? 'shown' : ''} onPointerEnter={() => setNear(r.id)} onFocus={() => setNear(r.id)}><a href={`#/run/${r.id}`}><b>{r.title}</b><span>{r.running && <i className="live">{t.home.running}</i>}{t.moment(dayOf(r, r.t), clockOf(r, r.t))} · {t.alive(r.alive, r.people)}{r.parentId && ` · ${t.home.branch}`}</span></a><Confirm className="btn quiet danger small" ask={t.home.removeAsk} onYes={() => void act(() => api.deleteRun(r.id)).then(load)}><Trash2 size={16} aria-label={t.home.remove(r.title)} /></Confirm></li>)}</ul></section>}
+      {!!runs?.length && <section className="list"><h2>{t.home.worlds}</h2><ul>{runs.map((r) => <li key={r.id} className={r.id === show?.run.id ? 'shown' : ''} onPointerEnter={() => setNear(r.id)} onFocus={() => setNear(r.id)}><a href={`#/run/${r.id}`}><b>{r.title}</b><span>{r.running && <i className="live">{t.home.running}</i>}{t.moment(dayOf(r, r.t), clockOf(r, r.t))} · {t.alive(r.alive, r.people)}{r.parentId && ` · ${t.home.branch}`}</span></a><a className="btn quiet small export" href={api.exportUrl(r.id)} download title={t.home.export(r.title)} aria-label={t.home.export(r.title)}><Download size={16} /></a><Confirm className="btn quiet danger small" ask={t.home.removeAsk} onYes={() => void act(() => api.deleteRun(r.id)).then(load)}><Trash2 size={16} aria-label={t.home.remove(r.title)} /></Confirm></li>)}</ul></section>}
       {!!drafts.length && <section className="list"><h2>{t.home.drafts}</h2><ul>{drafts.map((d) => <li key={d.id}><a href={`#/draft/${d.id}`}><b>{d.title}</b><span>{t.people(d.people)} · {d.idea}</span></a><Confirm className="btn quiet danger small" ask={t.home.removeAsk} onYes={() => void act(() => api.deleteDraft(d.id)).then(load)}><Trash2 size={16} aria-label={t.home.remove(d.title)} /></Confirm></li>)}</ul></section>}
     </main>
     {show ? <a className="preview" href={`#/run/${show.run.id}`} aria-label={t.home.open(show.run.title)}><StageView key={show.run.id} world={show.world} interactive={false} labels={false} inset={96} top={76} /><span className="preview-text"><b>{show.run.title}</b><span>{t.moment(dayOf(show.world, show.world.t), clockOf(show.world, show.world.t))}</span><ArrowRight size={18} /></span></a>

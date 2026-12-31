@@ -30,7 +30,8 @@ export class Store {
       create index if not exists events_step on events (run_id, step);
       create table if not exists chapters (id serial primary key, run_id int not null references runs(id) on delete cascade, step int not null, t0 int not null, t1 int not null,
         title text not null, text text not null, tension int not null, turning text not null);
-      create table if not exists format (version int not null);`);
+      create table if not exists format (version int not null);
+      alter table runs add column if not exists model_url text;`);
     const store = new Store(pg);
     await store.upgrade();
     return store;
@@ -76,8 +77,12 @@ export class Store {
   rename = (id: number, title: string) => this.rows('update runs set title = $2 where id = $1', [id, title]);
   deleteRun = (id: number) => this.rows('delete from runs where id = $1', [id]);
 
-  async createRun(title: string, w: World) {
-    const id = (await this.rows<{ id: number }>('insert into runs (title, start_minute, people, alive, t) values ($1,$2,$3,$3,$4) returning id', [title, w.startMinute, w.people.length, w.t]))[0]!.id;
+  /** The address of a model server can hold a secret, so it stays out of every list and every export. */
+  modelUrl = async (id: number) => (await this.rows<{ url: string | null }>('select model_url as url from runs where id = $1', [id]))[0]?.url ?? null;
+  setModelUrl = (id: number, url: string | null) => this.rows('update runs set model_url = $2 where id = $1', [id, url]);
+
+  async createRun(title: string, w: World, modelUrl: string | null = null) {
+    const id = (await this.rows<{ id: number }>('insert into runs (title, start_minute, people, alive, t, model_url) values ($1,$2,$3,$3,$4,$5) returning id', [title, w.startMinute, w.people.length, w.t, modelUrl]))[0]!.id;
     await this.rows('insert into steps (run_id, n, t, state) values ($1, 0, $2, $3)', [id, w.t, JSON.stringify(w)]);
     return id;
   }
@@ -130,7 +135,7 @@ export class Store {
     const state = await this.stateAt(runId, n);
     if (!state) return null;
     return this.pg.transaction(async (tx) => {
-      const id = (await tx.query<{ id: number }>('insert into runs (title, start_minute, people, alive, step, t, parent_id, parent_step) values ($1,$2,$3,$4,$5,$6,$7,$5) returning id',
+      const id = (await tx.query<{ id: number }>('insert into runs (title, start_minute, people, alive, step, t, parent_id, parent_step, model_url) select $1,$2,$3,$4,$5,$6,$7,$5, model_url from runs where id = $7 returning id',
         [title, state.startMinute, state.people.length, state.people.filter((p) => p.alive).length, n, state.t, runId])).rows[0]!.id;
       await tx.query('insert into steps select $1, n, t, patch, state from steps where run_id = $2 and n <= $3', [id, runId, n]);
       await tx.query('insert into events (run_id, step, t, kind, place_id, actor_id, target_id, text, weight, quiet, delta) select $1, step, t, kind, place_id, actor_id, target_id, text, weight, quiet, delta from events where run_id = $2 and step <= $3 order by id', [id, runId, n]);

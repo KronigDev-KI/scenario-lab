@@ -46,7 +46,7 @@ export function situation(w: World, p: Person, mute = false): string[] {
 }
 
 export const decide = (w: World, p: Person, signal?: AbortSignal, mute = false) =>
-  ask<Move>({ system: system(w), user: situation(w, p, mute), schema: legalMoves(w, p, mute), maxTokens: 700, temperature: 0.7, signal, seat: w.people.indexOf(p) });
+  ask<Move>({ system: system(w), user: situation(w, p, mute), schema: legalMoves(w, p, mute), maxTokens: 700, temperature: 0.7, signal, seat: p.id });
 
 /* ---------- consequences in the open world ---------- */
 

@@ -6,7 +6,7 @@ import { GROUNDS, ITEM_KINDS, type ItemKind, PROPS } from '../../server/src/worl
 import { LANGUAGES, type Language } from '../../server/src/i18n/index.ts';
 import { LANGUAGE_NAMES, useT } from './i18n/index.tsx';
 import { api } from './api.ts';
-import { RulesForm } from './run/God.tsx';
+import { ModelField, RulesForm } from './run/God.tsx';
 import { moodOf } from './stage/light.ts';
 import { StageView } from './stage/StageView.tsx';
 import { useMood } from './mood.ts';
@@ -38,7 +38,7 @@ export function Editor({ id }: { id: number }) {
     <main className="form">
       <section><h2>{t.editor.premise}</h2><textarea className="field" rows={5} maxLength={2000} aria-label={t.editor.premise} value={d.premise} onChange={(e) => patch({ premise: e.target.value })} />
         <div className="row"><label className="lab grow">{t.editor.tone}<input className="field small" maxLength={200} value={d.tone} onChange={(e) => patch({ tone: e.target.value })} /></label><label className="lab">{t.editor.begins}<input className="field small" type="time" value={`${String(Math.floor(d.startMinute / 60)).padStart(2, '0')}:${String(d.startMinute % 60).padStart(2, '0')}`} onChange={(e) => { const [h, m] = e.target.value.split(':').map(Number); if (Number.isFinite(h) && Number.isFinite(m)) patch({ startMinute: h! * 60 + m! }); }} /></label><label className="lab">{t.editor.setting}<select className="field small" value={d.setting ?? (world ? settingOf(world) : 'meadow')} onChange={(e) => patch({ setting: e.target.value as (typeof SETTINGS)[number] })}>{SETTINGS.map((s) => <option key={s} value={s}>{t.settings[s]}</option>)}</select></label><label className="lab">{t.editor.language}<select className="field small" value={d.language} onChange={(e) => patch({ language: e.target.value as Language })}>{LANGUAGES.map((l) => <option key={l} value={l}>{LANGUAGE_NAMES[l]}</option>)}</select></label></div>
-        <RulesForm rules={d.rules} onChange={(r) => patch({ rules: { ...d.rules, ...r } })} /></section>
+        <RulesForm rules={d.rules} onChange={(r) => patch({ rules: { ...d.rules, ...r } })} /><ModelField value={d.modelUrl ?? ''} onChange={(v) => patch({ modelUrl: v.trim() ? v : undefined })} /></section>
       <section><h2>{t.editor.people}</h2><ul className="cast">{d.people.map((p, i) => <li key={i} className={open === i ? 'open' : ''}>
         <button type="button" className="cast-head" aria-expanded={open === i} onClick={() => setOpen(open === i ? null : i)}><Dot color={i} /><b>{p.name || t.editor.unnamed}</b><span>{p.age}, {p.role}</span><small>{p.character}</small></button>
         {open === i && <div className="cast-body"><div className="row"><label className="lab grow">{t.editor.name}<input className="field small" maxLength={24} value={p.name} onChange={(e) => renamePerson(i, e.target.value)} /></label><label className="lab">{t.editor.age}<input className="field small num" type="number" min={18} max={110} value={p.age} onChange={(e) => edit('people', i, { age: Number(e.target.value) })} /></label><label className="lab grow">{t.editor.role}<input className="field small" maxLength={80} value={p.role} onChange={(e) => edit('people', i, { role: e.target.value })} /></label></div>

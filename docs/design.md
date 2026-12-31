@@ -19,9 +19,15 @@ The model only chooses. Food, injuries, hiding places, doors and death are plain
 
 Each person has their own memories, with a weight. Recent ones go into the prompt word for word, older ones only if they mattered. When people sleep, the day becomes a few lasting memories, a new view of themselves and a plan. A person never sees thoughts of others or whispers meant for somebody else.
 
+Memories belong to the world, not to the model. They are saved with every step, so neither a restart of the lab nor another model takes them away. What is lost at most is the decision that was being made at that moment.
+
 ## Speed
 
 The prompt of a person is split into messages: identity, one message per past turn, then the present. The model server can continue from the end of any earlier message, so only the newest part is computed.
+
+That only works as long as nobody else uses the same place in the cache. `llm.ts` therefore gives every person of every world a place on the model server and keeps two for everything else. With more people than places some share one for good. Passing places on in turn would sound fairer, but then everybody would lose their cache in every round. Whoever has not thought for ten minutes makes room.
+
+Every model address has its own queue and its own places. A world with a model of its own neither waits for the others nor stops when their model is stopped. The address can hold a secret, so it is kept beside the world and not in its state, and it is not part of an export.
 
 ## Jumping through time
 

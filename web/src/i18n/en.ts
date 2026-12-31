@@ -3,7 +3,7 @@ import type { UiTexts } from './index.tsx';
 export const en: UiTexts = {
   brand: 'Scenario Lab', language: 'Interface language', overview: 'Back to overview', loading: 'Loading world …', cancel: 'Cancel', remove: (n) => `Remove ${n}`,
   day: (n) => `Day ${n}`, moment: (d, clock) => `Day ${d}, ${clock}`, people: (n) => (n === 1 ? '1 person' : `${n} people`), alive: (a, n) => (a === n ? `${n} people` : `${a} of ${n} still alive`),
-  model: { offline: 'Server not reachable', asleep: 'Model starts with the next world', speed: (n) => `${n} tokens/s` },
+  model: { offline: 'Server not reachable', asleep: 'Model starts with the next world', waiting: 'Model starts once the world lives', speed: (n) => `${n} tokens/s` },
 
   login: {
     welcome: 'Good to have you back', first: 'Choose your password', firstHelp: 'From then on, only people who know it get in. At least 8 characters.', password: 'Password', repeat: 'Repeat password', enter: 'Log in', create: 'Set it and begin', mismatch: 'The two passwords differ.', show: 'Show password', hide: 'Hide password',
@@ -11,7 +11,7 @@ export const en: UiTexts = {
   },
   home: {
     title: 'What happens if …', label: 'Your scenario', placeholder: 'Describe a situation, a place and who is there. One sentence is enough.', fewer: 'Fewer people', more: 'More people', create: 'Design world', creating: 'Designing …',
-    stages: { world: 'World', people: 'People', things: 'Things and relations' }, worlds: 'Your worlds', drafts: 'Drafts', running: 'running', branch: 'Branch', open: (n) => `Open ${n}`, remove: (n) => `Delete ${n}`, removeAsk: 'Delete for good?',
+    stages: { world: 'World', people: 'People', things: 'Things and relations' }, worlds: 'Your worlds', drafts: 'Drafts', running: 'running', branch: 'Branch', open: (n) => `Open ${n}`, export: (n) => `Export ${n}`, remove: (n) => `Delete ${n}`, removeAsk: 'Delete for good?',
     ideas: [
       ['Locked in', 'Ten strangers wake up in a locked room. Nobody knows why. There is not enough food and water for everyone.', 10],
       ['Winter village', 'A remote mountain village in winter. The road is closed. Everybody knows everybody, and everybody has something to hide.', 10],
@@ -36,12 +36,13 @@ export const en: UiTexts = {
   rules: {
     title: 'Rules of this world', pace: 'Pace', paces: { detailed: 'Detailed', normal: 'Normal', fast: 'Time-lapse' }, paceHelp: { detailed: 'Every little thing, long conversations. One day takes very long.', normal: 'Full conversations, quiet hours are shortened.', fast: 'Short conversations, big jumps in time. Good for many days.' },
     director: 'Director', directors: ['Off', 'Now and then', 'Often'], directorHelp: 'An invisible director throws in twists so that things do not go stale.', needs: 'Hunger and thirst are real', death: 'People can die',
+    model: 'Its own model', modelShared: 'Shared model', modelHelp: 'Address of a model server for this world alone, such as a second pod. Empty means it shares the model with the others.', modelBad: 'This is not a complete address. Example: http://server:8080', modelSet: 'This world now thinks with its own model', modelReset: 'This world uses the shared model again',
   },
   god: {
     label: 'Trigger an event', placeholder: 'Step in: The power goes out. A letter lies at the door …', send: 'Make it happen', sending: 'Happening …', addItem: 'Put something down', addPerson: 'New person', rules: 'Rules', itemTitle: 'Put something into the world', put: 'Put down', putDone: (n) => `${n} is there now`,
     personTitle: 'Somebody new joins', role: 'Job or role', character: 'Character: one strength, one weakness', goal: 'What does this person want here?', letIn: 'Let them in', arrived: (n) => `${n} has arrived`, soon: 'Coming up. The people are finishing their thoughts.', itemName: 'Name of the thing', itemPlaceholder: 'What? e.g. key',
   },
-  run: { tabs: { feed: 'Events', chronicle: 'Chronicle', relations: 'Relations' }, disconnected: 'Lost the connection to the server. It will be restored automatically.', retrying: 'Trying again.', branchTitle: (title, d, clock) => `${title} · from day ${d}, ${clock}`, branched: 'New branch. The original stays as it is.' },
+  run: { export: 'Export the whole world as a file', tabs: { feed: 'Events', chronicle: 'Chronicle', relations: 'Relations' }, disconnected: 'Lost the connection to the server. It will be restored automatically.', retrying: 'Trying again.', branchTitle: (title, d, clock) => `${title} · from day ${d}, ${clock}`, branched: 'New branch. The original stays as it is.' },
   stage: { noWebgl: 'This browser cannot show WebGL. The simulation runs anyway, you can read everything on the right.', attacks: 'attacks' },
   feed: { whispers: (n) => `whispers to ${n}`, to: (n) => `to ${n}`, about: (n) => `about ${n}`, thoughts: 'Thoughts', hideSmall: 'Hide small things', first: 'The first thoughts are forming. This takes a few seconds.', empty: 'What everybody thinks, says and does appears here once you bring the world to life.', jump: 'Jump to this moment', everywhere: 'everywhere', down: 'To the bottom' },
   chronicle: { empty: 'Every few hours of world time a chapter appears here: what happened, how things have changed and what the turning point was.', until: (clock) => `to ${clock}`, turning: (x) => `Turning point: ${x}` },

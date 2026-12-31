@@ -33,6 +33,8 @@ The first visit asks you to choose a password. After that the app opens only wit
 - **Branch.** Step back, branch off and try something else. The original stays as it is.
 - **Step in.** Trigger events, whisper thoughts, add or remove things and people, change relations, needs and rules.
 - **Read.** Every thought, word and act is in the log. Every few hours of world time a chapter sums up what happened.
+- **Export.** The download button saves a whole world as one file, to analyse it or to make a film of it. What is in it: [docs/export.md](docs/export.md).
+- **Run several worlds at once.** They share one model, or a world gets [a model of its own](#several-worlds).
 
 The stage shows what the texts say: places lie the way they are connected, two steel doors in a description are two steel doors in the wall, and an island has a sea around it. The whole interface takes on the light of the hour in the world.
 
@@ -49,7 +51,7 @@ The server listens on this computer only. If you open it to your network with `H
 Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
 
 ```
-docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.1.2
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.2.0
 ```
 
 Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:
@@ -79,7 +81,7 @@ The model is asked with JSON schemas that only allow moves that are possible rig
 -np 14 --kv-unified -c 98304 -cms 0 -ctxcp 6 --no-cache-idle-slots -cram 0 -fa on --jinja --metrics --slots
 ```
 
-Every person keeps a slot on the server, so only their newest memories have to be read. Run one world at a time: two worlds push each other out of the cache.
+Every person keeps a slot on the server, so only their newest memories have to be read.
 
 Measured on one machine with 128 GB of shared memory, eight people deciding in the same scene:
 
@@ -89,17 +91,23 @@ Measured on one machine with 128 GB of shared memory, eight people deciding in t
 | Gemma 4 26B A4B Heretic, Q5_K_M | 3.0 to 5.2 s / 1.9 to 3.2 s | 37 to 63 | Clean, but flat and short |
 | Hy4.1 flash Abliterated, IQ2_CH | 16 to 27 s / 7.7 s | 7 to 15 | Most natural German, too slow for a crowd |
 
-`node server/tools/bench.ts <run id>` repeats this with any world. Pause the world first.
+`node server/tools/bench.ts <exported world>` repeats this with any world. Export it first and pause everything that runs.
 
 Hy4.1 needs `llama-server` build b12808 with `-lm mmap -lzm on`. Newer builds reject the file, and without these flags its 63 GB of embeddings are copied into memory.
 
 With Podkiln, put several pods into one app and select the active one there. The address stays the same, so the lab needs no change.
 
+### Several worlds
+
+Worlds can run at the same time. Two slots are kept for chapters and events, all others are for people, so the flags above give 12 people a slot of their own, no matter which world they are in. If there are more, some of them share a slot and have to be read again from the start each time.
+
+The slots are separate, the speed is not: on one server at most six people think at once (`LLM_CONCURRENCY`), whichever world they belong to. To give a world its full speed, start a second model server and enter its address under *Its own model*, in the draft or later in the rules of the world. The change counts from the next decision on. Leave it empty and the world uses `LLM_URL`. Designing a new world always uses `LLM_URL`, and `LLM_CA` and `LLM_INSECURE_TLS` count for every address.
+
 If somebody stops the model while a world is running, the world pauses. It does not wake the model again until you press *Bring to life*.
 
 ## Data
 
-Worlds are kept in `data/`, an embedded Postgres. Delete the folder to start fresh, which also removes the password. How it all works: [docs/design.md](docs/design.md).
+Worlds are kept in `data/`, an embedded Postgres. Everything anybody thinks, remembers and plans is saved with every step, so it outlives a restart of the lab, of the model and even a crash. After a restart the worlds stand still until you press *Bring to life*. Delete the folder to start fresh, which also removes the password. How it all works: [docs/design.md](docs/design.md).
 
 ## Changes and license
 

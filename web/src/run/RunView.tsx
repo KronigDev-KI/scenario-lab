@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Intervention } from '../../../server/src/god.ts';
 import { clockOf, dayOf } from '../../../server/src/world.ts';
@@ -36,12 +36,12 @@ export function RunView({ id }: { id: number }) {
         <a className="btn quiet icon" href="#/" aria-label={t.overview}><ArrowLeft size={18} /></a>
         <input className="title" aria-label={t.editor.title} maxLength={80} value={title} onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} onBlur={() => { const n = title.trim(); if (!n) setTitle(run.info?.title ?? ''); else if (n !== run.info?.title) void api.rename(id, n).catch((e: unknown) => toast(errorText(t, infoOf(e)), true)); }} />
         <span className="muted alive">{t.alive(alive, w.people.length)}</span>
-        <ModelBadge /><LanguageSwitch /><Account />
+        <ModelBadge key={run.info?.modelUrl ?? ''} run={id} /><a className="btn quiet icon" href={api.exportUrl(id)} download title={t.run.export} aria-label={t.run.export}><Download size={17} /></a><LanguageSwitch /><Account />
       </header>
       <main className="scene">
         <StageView top={64} inset={run.isPast ? 28 : 92} world={w} events={run.look.events} selected={person} onSelect={setPerson} thinking={run.isPast ? [] : run.status.thinking} />
         {(run.status.error || !run.connected) && <p className="notice" role="alert">{!run.connected ? t.run.disconnected : `${errorText(t, run.status.error!)}${run.status.retrying ? ` ${t.run.retrying}` : ''}`}</p>}
-        {!run.isPast && <God w={w} act={act} />}
+        {!run.isPast && run.info && <God w={w} act={act} id={id} modelUrl={run.info.modelUrl} onModel={(modelUrl) => run.setInfo((i) => i && { ...i, modelUrl })} />}
       </main>
       <aside className="panel">
         {person ? <PersonPanel key={person} w={w} id={person} act={act} locked={run.isPast} onBack={() => setPerson(null)} onPerson={setPerson} /> : <>

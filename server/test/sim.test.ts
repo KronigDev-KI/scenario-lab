@@ -5,10 +5,10 @@ import { Store } from '../src/db.ts';
 import { intervene } from '../src/god.ts';
 import { LlmError, ModelGone } from '../src/llm.ts';
 import { type Brain, Sim } from '../src/sim.ts';
-import { draft } from './fixture.ts';
+import { draft, moment } from './fixture.ts';
 
 const brain = (over: Partial<Brain> = {}): Brain => ({
-  decide: async (w, p) => (p.placeId === w.places[0]!.id ? { thought: 'weg hier', action: 'go', place: 'Gang' } : { thought: 'zurück', action: 'go', place: 'Raum' }),
+  decide: async (w, p) => { await moment(); return p.placeId === w.places[0]!.id ? { thought: 'weg hier', action: 'go', place: 'Gang' } : { thought: 'zurück', action: 'go', place: 'Raum' }; },
   judge: async () => [], happen: async () => [], direct: async () => [], reflect: async () => {}, narrate: async () => ({ title: 'Kapitel', text: 'Text', tension: 10, turning: '' }), ...over,
 });
 const until = async (f: () => boolean) => { for (let i = 0; i < 400 && !f(); i++) await new Promise((r) => setTimeout(r, 5)); assert.ok(f(), 'timed out'); };
@@ -41,7 +41,7 @@ test('an outage pauses nothing for good and changes nothing', async () => {
 
 test('one bad answer costs only that person a moment', async () => {
   const store = await Store.open(null), w = build(draft(), 3), id = await store.createRun('A', w);
-  const sim = new Sim(store, id, w, 0, brain({ decide: async () => { throw new LlmError('kaputt', false); } }));
+  const sim = new Sim(store, id, w, 0, brain({ decide: async () => { await moment(); throw new LlmError('kaputt', false); } }));
   sim.start(); await until(() => sim.step >= 3); await sim.pause();
   assert.equal(sim.status.error, null);
 });
@@ -72,4 +72,33 @@ test('no stretch of time is told in two chapters', async () => {
   later.start(again!.t + 400); await until(() => !later.status.running); await later.pause();
   const c = await store.chapters(id); assert.ok(c.length >= 2);
   for (let i = 1; i < c.length; i++) assert.ok(c[i]!.t0 >= c[i - 1]!.t1, `${c[i]!.t0} < ${c[i - 1]!.t1}`);
+});
+
+test('a world that stands still can be changed too', async () => {
+  const store = await Store.open(null), w = build(draft(), 3), id = await store.createRun('A', w);
+  const sim = new Sim(store, id, w, 0, brain());
+  sim.start(); await until(() => sim.step >= 3); await sim.pause();
+  assert.equal(await sim.change(async (_, signal) => ({ events: [], result: signal.aborted })), false);
+});
+
+test('closing does not wait for a chapter, and the next start writes it', async () => {
+  const store = await Store.open(null), w = build(draft(), 3), id = await store.createRun('A', w);
+  const hangs: Brain['narrate'] = (_w, _e, _b, signal) => new Promise((_, bad) => signal!.addEventListener('abort', () => bad(signal!.reason), { once: true }));
+  const sim = new Sim(store, id, w, 0, brain({ narrate: hangs }));
+  sim.start(400); await until(() => !sim.status.running); await sim.close();
+  assert.equal((await store.chapters(id)).length, 0);
+  const next = new Sim(store, id, (await store.stateAt(id, sim.step))!, sim.step, brain());
+  next.start(sim.world.t + 60); await until(() => !next.status.running); await next.pause();
+  assert.equal((await store.chapters(id))[0]!.t0, 0);
+});
+
+test('a running world changes its model without standing still', async () => {
+  const store = await Store.open(null), w = build(draft(), 3), id = await store.createRun('A', w), normal = brain();
+  let broken = true;
+  const sim = new Sim(store, id, w, 0, brain({ decide: async (...a) => { if (broken) throw new LlmError('model_unreachable', true, true); return normal.decide(...a); } }));
+  sim.start(); await until(() => !!sim.status.error);
+  broken = false; await sim.useModel('http://other'); // Without this it would wait for its next try.
+  await until(() => sim.step >= 3); assert.equal(sim.status.error, null); assert.equal(sim.modelUrl, 'http://other');
+  await sim.pause(); const { step } = sim; await sim.useModel(null); await new Promise((r) => setTimeout(r, 50));
+  assert.equal(sim.step, step, 'a paused one stays paused');
 });

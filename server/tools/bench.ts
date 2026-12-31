@@ -1,12 +1,13 @@
-/** Compares models on real decisions: node server/tools/bench.ts <run id>. Pause the world first, then pick the model on the server. */
-import { config } from '../src/config.ts';
+/** Compares models on real decisions: node server/tools/bench.ts <exported world>. Pause running worlds first, then pick the model on the server. */
+import { readFileSync } from 'node:fs';
 import { texts } from '../src/i18n/index.ts';
-import { ask, modelName, stats } from '../src/llm.ts';
+import { ask, serverAt } from '../src/llm.ts';
 import { decide } from '../src/mind.ts';
 import type { World } from '../src/world.ts';
 
-const id = Number(process.argv[2] ?? 1);
-const { state } = await (await fetch(`http://localhost:${config.port}/api/runs/${id}`)).json() as { state: World };
+const file = process.argv[2];
+if (!file) { console.error('Usage: node server/tools/bench.ts <exported world.json>'); process.exit(1); }
+const { end: state } = JSON.parse(readFileSync(file, 'utf8')) as { end: World }, server = serverAt(), { stats } = server;
 const people = state.people.filter((p) => p.alive && !p.sleeping).slice(0, 8);
 const measure = async (label: string, run: () => Promise<unknown[]>) => {
   const before = { ...stats }, from = Date.now(), answers = await run(), s = (Date.now() - from) / 1000;
@@ -14,7 +15,7 @@ const measure = async (label: string, run: () => Promise<unknown[]>) => {
   console.log(`${label}: ${answers.length} answers in ${s.toFixed(1)} s, ${(s / answers.length).toFixed(2)} s each, ${(tokens / s).toFixed(0)} tokens/s`);
   return answers;
 };
-console.log(await modelName(0), '· world', state.language, '· step t', state.t);
+console.log(await server.modelName(0), '· world', state.language, '· step t', state.t);
 await ask({ system: 'Hi', user: 'Hi', schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }, maxTokens: 20 });
 const cold = await measure('first round', () => Promise.all(people.map((p) => decide(state, p))));
 // A second round after a new memory shows what a turn costs once everybody is in the cache.

@@ -1,7 +1,9 @@
 /** Client for any OpenAI-compatible server. Built for llama-server behind Podkiln. */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { readFileSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { config } from './config.ts';
 import { AppError, type ErrorInfo, errorInfo } from './errors.ts';
 
@@ -20,7 +22,7 @@ export function tidy(value: string): string {
 }
 const tidyAll = (v: unknown): unknown => (typeof v === 'string' ? tidy(v) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v);
 export type Schema = Record<string, unknown>;
-export type Ask = { system: string; user: string | string[]; schema: Schema; maxTokens?: number; temperature?: number; signal?: AbortSignal; /** The same number keeps the same place in the cache of the server. */ seat?: number };
+export type Ask = { system: string; user: string | string[]; schema: Schema; maxTokens?: number; temperature?: number; signal?: AbortSignal; /** Whose thinking this is. The same person of the same world keeps the same place in the cache of the server. */ seat?: string };
 
 export class LlmError extends AppError {
   readonly retry: boolean;
@@ -29,101 +31,152 @@ export class LlmError extends AppError {
   constructor(code: string, retry: boolean, outage = false, params?: ErrorInfo['params']) { super(code, params); this.retry = retry; this.outage = outage; }
 }
 
-export const stats = { calls: 0, tokens: 0, promptTokens: 0, active: 0, waiting: 0, lastError: null as ErrorInfo | null, recent: [] as { at: number; tokens: number }[] };
-export const tokensPerSecond = () => {
-  const now = Date.now();
-  stats.recent = stats.recent.filter((r) => now - r.at < 30_000);
-  return Math.round(stats.recent.reduce((a, r) => a + r.tokens, 0) / 30);
-};
+/** Which world is asking and which server it uses. Set once around all work of a world, so that no single question can forget it. */
+const asking = new AsyncLocalStorage<{ world: number; url: string | null }>();
+export const askFor = <T>(world: number, url: string | null, work: () => Promise<T>) => asking.run({ world, url }, work);
 
-const queue: (() => void)[] = [];
-async function slot<T>(run: () => Promise<T>): Promise<T> {
-  if (stats.active >= config.concurrency) { stats.waiting++; await new Promise<void>((r) => queue.push(r)); stats.waiting--; }
-  stats.active++;
-  try { return await run(); } finally { stats.active--; queue.shift()?.(); }
-}
-
-const base = new URL(config.llmUrl);
-// A fresh connection each time: reused ones were cut by the proxy in between, which cost a whole answer.
-const agent = base.protocol === 'https:'
-  ? new https.Agent({ keepAlive: false, maxSockets: 16, ...(config.llmCa ? { ca: readFileSync(config.llmCa) } : config.llmInsecure ? { rejectUnauthorized: false } : {}) })
-  : new http.Agent({ keepAlive: false, maxSockets: 16 });
-
-export function request(path: string, body?: unknown, signal?: AbortSignal, timeout = config.timeoutMs): Promise<{ status: number; text: string }> {
-  return new Promise((resolve, reject) => {
-    const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
-    const req = (base.protocol === 'https:' ? https : http).request(new URL(base.href.replace(/\/$/, '') + path), {
-      agent, method: data ? 'POST' : 'GET', signal, timeout, headers: data ? { 'content-type': 'application/json', 'content-length': data.length } : {},
-    }, (res) => {
-      let t = '';
-      res.setEncoding('utf8');
-      res.on('data', (c) => { t += c; });
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, text: t }));
-      res.on('error', reject);
-    });
-    req.on('timeout', () => req.destroy(new LlmError('model_timeout', true, true)));
-    req.on('error', reject);
-    req.end(data);
-  });
-}
-
-let model = { name: null as string | null, seats: 0, at: 0 };
-let turn = 0;
-/** The last two places are for everything that is not one person's thinking, so it pushes nobody out. */
-const place = (seat?: number) => (model.seats < 4 ? {} : { id_slot: seat === undefined ? model.seats - 1 - (turn++ % 2) : seat % (model.seats - 2) });
-/**
- * Whether the model has answered since somebody last asked for it. Any request wakes a stopped pod in Podkiln, so once a
- * model that was up goes away nothing here may ask again on its own: somebody may have stopped it to use the memory.
- */
-let up = false;
 export class ModelGone extends LlmError { constructor() { super('model_gone', false, true); } }
-/** For display only. Never wakes the model. */
-export const knownModel = () => ({ online: up, name: model.name });
-/** Name of the loaded model, asked again now and then because it can be switched in Podkiln at any time. */
-export async function modelName(maxAge = 30_000): Promise<string | null> {
-  if (Date.now() - model.at < maxAge) return model.name;
-  const name = await request('/v1/models', undefined, undefined, 8000)
-    .then((r) => (r.status === 200 ? ((JSON.parse(r.text) as { data: { id: string }[] }).data[0]?.id ?? null) : null)).catch(() => null);
-  const seats = name ? await request('/slots', undefined, undefined, 8000).then((r) => (r.status === 200 ? (JSON.parse(r.text) as unknown[]).length || 0 : 0)).catch(() => 0) : 0;
-  model = { name: name?.split('/').pop()?.replace(/(-\d{5}-of-\d{5})?\.gguf$/, '') ?? null, seats, at: Date.now() };
-  return model.name;
-}
 /** Each family has its own switch for answering without thinking first, and rejects the others. */
 const noThinking = (name: string | null) => (/^hy\d/i.test(name ?? '') ? { reasoning_effort: 'no_think' } : { enable_thinking: false });
+/** Somebody who has not thought for this long gives up their place in the cache if another person needs it. */
+const AWAY = 10 * 60_000;
 
-export async function ask<T>(a: Ask): Promise<T> {
-  const wasUp = up;
-  return slot(async () => {
-    let last: Error = new LlmError('model_failed', false);
-    for (let attempt = 0; attempt < 4; attempt++) {
-      a.signal?.throwIfAborted();
-      if (wasUp && !up) throw new ModelGone();
-      if (attempt) await new Promise((r) => setTimeout(r, 800 * 2 ** attempt));
-      try {
-        const res = await request('/v1/chat/completions', {
-          messages: [{ role: 'system', content: a.system }, ...[a.user].flat().map((content) => ({ role: 'user', content }))],
-          max_tokens: a.maxTokens ?? 500, temperature: (a.temperature ?? 0.65) - attempt * 0.1, top_p: 0.95, min_p: 0.1, cache_prompt: true,
-          chat_template_kwargs: noThinking(await modelName()), ...place(a.seat),
-          response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: a.schema } },
-        }, a.signal);
-        if (res.status >= 300) throw new LlmError('model_status', res.status >= 500 || res.status === 429, res.status !== 400, { status: res.status, detail: res.text.slice(0, 200) });
-        up = true;
-        const j = JSON.parse(res.text) as { choices: { message: { content: string }; finish_reason: string }[]; usage?: { completion_tokens: number; prompt_tokens: number } };
-        stats.calls++; stats.tokens += j.usage?.completion_tokens ?? 0; stats.promptTokens += j.usage?.prompt_tokens ?? 0;
-        stats.recent.push({ at: Date.now(), tokens: j.usage?.completion_tokens ?? 0 });
-        const choice = j.choices[0];
-        if (!choice || choice.finish_reason === 'length') throw new LlmError('answer_too_long', true);
-        const value = tidyAll(JSON.parse(choice.message.content)) as T;
-        stats.lastError = null;
-        return value;
-      } catch (e) {
-        if (a.signal?.aborted) throw e;
-        last = e instanceof AppError || e instanceof SyntaxError ? e : new LlmError('model_unreachable', true, true, { detail: (e as Error).message }); stats.lastError = errorInfo(last);
-        // Not one bad answer, but no server behind the address any more.
-        if (wasUp && last instanceof LlmError && last.outage && last.info.params?.status !== 429) { up = false; throw new ModelGone(); }
-        if (e instanceof LlmError && !e.retry) break;
-      }
+/** One model server: its queue, its model and who sits where in its cache. */
+export class Server {
+  readonly stats = { calls: 0, tokens: 0, promptTokens: 0, active: 0, waiting: 0, lastError: null as ErrorInfo | null, recent: [] as { at: number; tokens: number }[] };
+  private readonly base: URL;
+  private readonly agent: http.Agent;
+  private readonly queue: (() => void)[] = [];
+  private readonly seated = new Map<string, { place: number; used: number }>();
+  private model = { name: null as string | null, seats: 0, at: 0 };
+  private turn = 0;
+  /**
+   * Whether the model has answered since somebody last asked for it. Any request wakes a stopped pod in Podkiln, so once a
+   * model that was up goes away nothing here may ask again on its own: somebody may have stopped it to use the memory.
+   */
+  private up = false;
+
+  constructor(url: string) {
+    this.base = new URL(url);
+    // A fresh connection each time: reused ones were cut by the proxy in between, which cost a whole answer.
+    this.agent = this.base.protocol === 'https:'
+      ? new https.Agent({ keepAlive: false, maxSockets: 16, ...(config.llmCa ? { ca: readFileSync(config.llmCa) } : config.llmInsecure ? { rejectUnauthorized: false } : {}) })
+      : new http.Agent({ keepAlive: false, maxSockets: 16 });
+  }
+
+  /** Whoever gives up leaves the queue at once, so a pause never waits for the answers of another world. */
+  private async slot<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
+    if (this.stats.active >= config.concurrency) {
+      this.stats.waiting++;
+      let leave = () => {};
+      try { await new Promise<void>((ok, bad) => { this.queue.push(ok); leave = () => { const i = this.queue.indexOf(ok); if (i >= 0) { this.queue.splice(i, 1); bad(signal!.reason); } }; signal?.addEventListener('abort', leave); }); } finally { this.stats.waiting--; signal?.removeEventListener('abort', leave); }
     }
-    throw last;
-  });
+    this.stats.active++;
+    try { return await run(); } finally { this.stats.active--; this.queue.shift()?.(); }
+  }
+
+  private request(path: string, body?: unknown, signal?: AbortSignal, timeout = config.timeoutMs): Promise<{ status: number; text: string }> {
+    return new Promise((resolve, reject) => {
+      const data = body === undefined ? null : Buffer.from(JSON.stringify(body));
+      const req = (this.base.protocol === 'https:' ? https : http).request(new URL(this.base.href.replace(/\/$/, '') + path), {
+        agent: this.agent, method: data ? 'POST' : 'GET', signal, timeout, headers: data ? { 'content-type': 'application/json', 'content-length': data.length } : {},
+      }, (res) => {
+        let t = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { t += c; });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, text: t }));
+        res.on('error', reject);
+      });
+      req.on('timeout', () => req.destroy(new LlmError('model_timeout', true, true)));
+      req.on('error', reject);
+      req.end(data);
+    });
+  }
+
+  tokensPerSecond() {
+    const now = Date.now();
+    this.stats.recent = this.stats.recent.filter((r) => now - r.at < 30_000);
+    return Math.round(this.stats.recent.reduce((a, r) => a + r.tokens, 0) / 30);
+  }
+  /** For display only. Never wakes the model. */
+  known() { return { online: this.up, name: this.model.name }; }
+  /** Name of the loaded model, asked again now and then because it can be switched in Podkiln at any time. */
+  async modelName(maxAge = 30_000, signal?: AbortSignal): Promise<string | null> {
+    if (Date.now() - this.model.at < maxAge) return this.model.name;
+    const name = await this.request('/v1/models', undefined, signal, 8000)
+      .then((r) => (r.status === 200 ? ((JSON.parse(r.text) as { data: { id: string }[] }).data[0]?.id ?? null) : null)).catch(() => null);
+    const seats = name ? await this.request('/slots', undefined, signal, 8000).then((r) => (r.status === 200 ? (JSON.parse(r.text) as unknown[]).length || 0 : 0)).catch(() => 0) : 0;
+    signal?.throwIfAborted();
+    this.model = { name: name?.split('/').pop()?.replace(/(-\d{5}-of-\d{5})?\.gguf$/, '') ?? null, seats, at: Date.now() };
+    return this.model.name;
+  }
+
+  /**
+   * Where an answer is worked out. The last two places are for everything that is not one person's thinking, so it pushes
+   * nobody out. Everybody else gets a place of their own and keeps it. If there are more people than places, some share
+   * one for good: passing places on in turn would cost everybody their cache.
+   */
+  private place(who?: string) {
+    const { seats } = this.model, n = seats - 2;
+    if (seats < 4) return {};
+    if (who === undefined) return { id_slot: seats - 1 - (this.turn++ % 2) };
+    const now = Date.now(), all = Array.from({ length: n }, () => ({ busy: 0, used: 0 }));
+    for (const [k, s] of this.seated) { const p = all[s.place]; if (k !== who && p) { if (now - s.used < AWAY) p.busy++; p.used = Math.max(p.used, s.used); } }
+    const best = all.reduce((b, p, i) => (p.busy < all[b]!.busy || (p.busy === all[b]!.busy && p.used < all[b]!.used) ? i : b), 0), old = this.seated.get(who)?.place ?? n;
+    const at = old < n && (!all[old]!.busy || all[best]!.busy) ? old : best;
+    // Whoever sat here and left has lost their cache, and looks for a new place when they come back.
+    for (const [k, s] of this.seated) if (s.place >= n || (s.place === at && now - s.used >= AWAY)) this.seated.delete(k);
+    this.seated.set(who, { place: at, used: now });
+    return { id_slot: at };
+  }
+
+  async ask<T>(a: Ask, world: number | null = null): Promise<T> {
+    const wasUp = this.up, { stats } = this;
+    return this.slot(async () => {
+      let last: Error = new LlmError('model_failed', false);
+      for (let attempt = 0; attempt < 4; attempt++) {
+        a.signal?.throwIfAborted();
+        if (wasUp && !this.up) throw new ModelGone();
+        if (attempt) await sleep(800 * 2 ** attempt, undefined, { signal: a.signal });
+        try {
+          const res = await this.request('/v1/chat/completions', {
+            messages: [{ role: 'system', content: a.system }, ...[a.user].flat().map((content) => ({ role: 'user', content }))],
+            max_tokens: a.maxTokens ?? 500, temperature: (a.temperature ?? 0.65) - attempt * 0.1, top_p: 0.95, min_p: 0.1, cache_prompt: true,
+            chat_template_kwargs: noThinking(await this.modelName(undefined, a.signal)), ...this.place(a.seat && `${world}/${a.seat}`),
+            response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: a.schema } },
+          }, a.signal);
+          if (res.status >= 300) throw new LlmError('model_status', res.status >= 500 || res.status === 429, res.status !== 400, { status: res.status, detail: res.text.slice(0, 200) });
+          this.up = true;
+          const j = JSON.parse(res.text) as { choices: { message: { content: string }; finish_reason: string }[]; usage?: { completion_tokens: number; prompt_tokens: number } };
+          stats.calls++; stats.tokens += j.usage?.completion_tokens ?? 0; stats.promptTokens += j.usage?.prompt_tokens ?? 0;
+          stats.recent.push({ at: Date.now(), tokens: j.usage?.completion_tokens ?? 0 });
+          const choice = j.choices[0];
+          if (!choice || choice.finish_reason === 'length') throw new LlmError('answer_too_long', true);
+          const value = tidyAll(JSON.parse(choice.message.content)) as T;
+          stats.lastError = null;
+          return value;
+        } catch (e) {
+          if (a.signal?.aborted) throw e;
+          last = e instanceof AppError || e instanceof SyntaxError ? e : new LlmError('model_unreachable', true, true, { detail: (e as Error).message }); stats.lastError = errorInfo(last);
+          // Not one bad answer, but no server behind the address any more.
+          if (wasUp && last instanceof LlmError && last.outage && last.info.params?.status !== 429) { this.up = false; throw new ModelGone(); }
+          if (e instanceof LlmError && !e.retry) break;
+        }
+      }
+      throw last;
+    }, a.signal);
+  }
 }
+
+const servers = new Map<string, Server>();
+/** The server behind an address, or the shared one. Worlds with the same address share it, and with it one queue. */
+export function serverAt(url: string | null = null): Server {
+  const key = (url ?? config.llmUrl).replace(/(\/v1)?\/*$/, '');
+  let s = servers.get(key);
+  if (!s) servers.set(key, s = new Server(key));
+  return s;
+}
+// A wrong LLM_URL shows at the start and not with the first question.
+serverAt();
+export const ask = <T>(a: Ask): Promise<T> => { const from = asking.getStore(); return serverAt(from?.url).ask<T>(a, from?.world); };

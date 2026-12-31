@@ -1,16 +1,19 @@
 import { createReadStream, existsSync } from 'node:fs';
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { z } from 'zod';
 import { Auth } from './auth.ts';
-import { build, DraftSchema } from './build.ts';
+import { build, DraftSchema, ModelUrl } from './build.ts';
 import { config, root } from './config.ts';
 import type { Store } from './db.ts';
 import { errorInfo, UserError } from './errors.ts';
+import { exportName, exportWorld } from './export.ts';
 import { Intervention, intervene } from './god.ts';
 import { LANGUAGES } from './i18n/index.ts';
-import { knownModel, stats, tokensPerSecond } from './llm.ts';
-import { invent } from './mind.ts';
+import { serverAt } from './llm.ts';
+import * as mind from './mind.ts';
 import { type Message, Sim } from './sim.ts';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -24,7 +27,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       s = (async () => {
         const run = await store.run(id), world = run && await store.stateAt(id, run.step);
         if (!run || !world) throw new UserError('no_run');
-        return new Sim(store, id, world, run.step);
+        return new Sim(store, id, world, run.step, mind, await store.modelUrl(id));
       })();
       s.catch(() => sims.delete(id));
       sims.set(id, s);
@@ -60,8 +63,8 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'DELETE session': auth.logout(req, res); return { ok: true };
       case 'PUT password': { const b = await body(req, z.object({ current: Password, next: Password })); await auth.change(req, res, b.current, b.next); return { ok: true }; }
       case 'GET status': {
-        const { online, name: model } = knownModel();
-        return { online: !!model, model, tokensPerSecond: tokensPerSecond(), active: stats.active, waiting: stats.waiting, calls: stats.calls, tokens: stats.tokens, lastError: stats.lastError };
+        const run = num('run'), server = serverAt(run === undefined ? null : await store.modelUrl(run)), { name: model } = server.known(), { stats } = server;
+        return { online: !!model, model, tokensPerSecond: server.tokensPerSecond(), active: stats.active, waiting: stats.waiting, calls: stats.calls, tokens: stats.tokens, lastError: stats.lastError };
       }
       case 'GET drafts': return store.drafts();
       case 'POST drafts': {
@@ -71,7 +74,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
         res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
         const send = (o: unknown) => res.write(`${JSON.stringify(o)}\n`);
         try {
-          const draft = await invent(b.idea, b.count, b.language, (stage) => send({ stage }), gone.signal);
+          const draft = await mind.invent(b.idea, b.count, b.language, (stage) => send({ stage }), gone.signal);
           send({ id: await store.saveDraft(b.idea, draft) });
         } catch (e) { if (!gone.signal.aborted) send({ error: errorInfo(e) }); }
         res.end();
@@ -80,11 +83,19 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'GET drafts/:id': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); return d; }
       case 'PUT drafts/:id': await store.updateDraft(id, await body(req, DraftSchema)); return { ok: true };
       case 'DELETE drafts/:id': await store.deleteDraft(id); return { ok: true };
-      case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = DraftSchema.parse(d.draft); const run = await store.createRun(draft.title, build(draft)); (await sim(run)).start(); return { id: run }; }
+      case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = DraftSchema.parse(d.draft); const run = await store.createRun(draft.title, build(draft), draft.modelUrl); (await sim(run)).start(); return { id: run }; }
       case 'GET runs': return (await Promise.all((await store.runs()).map(async (r) => ({ ...r, running: sims.has(r.id) ? (await sim(r.id)).status.running : false }))));
-      case 'GET runs/:id': { const s = await sim(id); return { run: await store.run(id), step: s.step, state: await store.stateAt(id, s.step), status: s.status, index: await store.index(id), chapters: await store.chapters(id), marks: await store.events(id, { step: s.step, minWeight: 2, limit: 1000 }) }; }
+      case 'GET runs/:id': { const s = await sim(id); return { run: { ...await store.run(id), modelUrl: s.modelUrl }, step: s.step, state: await store.stateAt(id, s.step), status: s.status, index: await store.index(id), chapters: await store.chapters(id), marks: await store.events(id, { step: s.step, minWeight: 2, limit: 1000 }) }; }
       case 'PATCH runs/:id': await store.rename(id, (await body(req, z.object({ title: z.string().trim().min(1).max(80) }))).title); return { ok: true };
-      case 'DELETE runs/:id': { const s = await sim(id); await s.pause(); await store.deleteRun(id); sims.delete(id); return { ok: true }; }
+      case 'DELETE runs/:id': { const s = await sim(id); await s.close(); await store.deleteRun(id); sims.delete(id); return { ok: true }; }
+      case 'PUT runs/:id/model': { const { url } = await body(req, z.object({ url: ModelUrl.nullable() })), s = await sim(id); await store.setModelUrl(id, url); await s.useModel(url); return { ok: true }; }
+      case 'GET runs/:id/export': {
+        const run = await store.run(id); if (!run) throw new UserError('no_run');
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', 'content-disposition': `attachment; filename="world-${id}.json"; filename*=UTF-8''${encodeURIComponent(exportName(run.title)).replaceAll('\'', '%27')}` });
+        // An export that breaks off cuts the connection, so the browser reports a failed download instead of keeping half a world.
+        await pipeline(Readable.from(exportWorld(store, id)), res).catch((e) => { if (!res.destroyed || (e as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error(`export ${id}:`, (e as Error).message); });
+        return undefined;
+      }
       case 'GET runs/:id/state': return store.stateAt(id, num('step') ?? 0);
       case 'GET runs/:id/events': return store.events(id, { step: num('step') ?? 1e9, before: num('before'), limit: num('limit'), person: url.searchParams.get('person') ?? undefined });
       case 'GET runs/:id/range': { const from = num('from') ?? 0, to = Math.min(num('to') ?? from, from + 60); const [steps, events] = await Promise.all([store.steps(id, from, to), store.stepEvents(id, from, to)]); return { steps, events }; }
@@ -129,5 +140,5 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       if (!res.headersSent) { res.writeHead(known ? (e.info.code === 'login' ? 401 : 400) : 500, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: errorInfo(e) })); } else res.end();
     }
   });
-  return { server, stop: async () => { for (const s of sims.values()) await (await s).pause(); } };
+  return { server, /** All worlds at once: whoever stops the server does not wait long. */ stop: () => Promise.allSettled([...sims.values()].map(async (s) => (await s).close())) };
 }

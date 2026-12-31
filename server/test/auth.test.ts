@@ -21,7 +21,7 @@ const call = async (method: string, where: string, o: { cookie?: string; body?: 
 
 test('login from the first password to the last', async () => {
   // Nothing opens before there is a password, and only this computer may choose it.
-  for (const [m, p] of [['GET', 'status'], ['GET', 'runs'], ['GET', `runs/${run}`], ['GET', `runs/${run}/stream`], ['POST', 'drafts'], ['DELETE', `runs/${run}`], ['PUT', 'password'], ['GET', 'nothing']] as const) assert.equal((await call(m, p, m === 'GET' ? {} : { body: {} })).status, 401, `${m} ${p}`);
+  for (const [m, p] of [['GET', 'status'], ['GET', 'runs'], ['GET', `runs/${run}`], ['GET', `runs/${run}/stream`], ['GET', `runs/${run}/export`], ['PUT', `runs/${run}/model`], ['POST', 'drafts'], ['DELETE', `runs/${run}`], ['PUT', 'password'], ['GET', 'nothing']] as const) assert.equal((await call(m, p, m === 'GET' ? {} : { body: {} })).status, 401, `${m} ${p}`);
   assert.deepEqual((await call('GET', 'session')).json, { state: 'setup', here: true });
   assert.equal((await call('POST', 'password', { body: { password: good }, headers: { 'x-forwarded-for': '10.0.0.9' } })).json.error?.code, 'setup_elsewhere');
   assert.equal((await call('POST', 'password', { body: { password: 'short' } })).json.error?.code, 'short_password');

@@ -5,7 +5,7 @@ import type { Store, StoredChapter, StoredEvent } from './db.ts';
 import type { Patch } from './delta.ts';
 import { type ErrorInfo, errorInfo } from './errors.ts';
 import { texts } from './i18n/index.ts';
-import { LlmError, ModelGone } from './llm.ts';
+import { askFor, LlmError, ModelGone } from './llm.ts';
 import * as model from './mind.ts';
 import { type World, type WorldEvent, advance, dayOf, living, person } from './world.ts';
 
@@ -17,18 +17,21 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
   readonly id: number;
   world: World;
   step: number;
+  /** The model server of this world alone. Without one it uses the shared server. */
+  modelUrl: string | null;
   status: Status = { running: false, error: null, stopAt: null, thinking: [] };
   private readonly store: Store;
   private readonly brain: Brain;
   private saved: World;
   private queue: Promise<unknown> = Promise.resolve();
   private abort = new AbortController();
+  private readonly closing = new AbortController();
   private side = new Set<Promise<unknown>>();
   private chapterBusy = false;
 
-  constructor(store: Store, id: number, world: World, step: number, brain: Brain = model) {
+  constructor(store: Store, id: number, world: World, step: number, brain: Brain = model, modelUrl: string | null = null) {
     super(); this.setMaxListeners(50);
-    this.store = store; this.id = id; this.world = world; this.step = step; this.saved = structuredClone(world); this.brain = brain;
+    this.store = store; this.id = id; this.world = world; this.step = step; this.saved = structuredClone(world); this.brain = brain; this.modelUrl = modelUrl;
   }
 
   private setStatus(s: Partial<Status>) { this.status = { ...this.status, ...s }; this.emit('message', { type: 'status', status: this.status }); }
@@ -41,9 +44,9 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
   }
 
   /** Run one change after the other, so an intervention never collides with a turn. */
-  change<T>(fn: (w: World, signal: AbortSignal) => Promise<{ events: WorldEvent[]; result?: T }>): Promise<T | undefined> {
+  change<T>(fn: (w: World, signal: AbortSignal) => Promise<{ events: WorldEvent[]; result?: T }>, signal = this.abort.signal): Promise<T | undefined> {
     const next = this.queue.then(async () => {
-      const r = await fn(this.world, this.abort.signal);
+      const r = await askFor(this.id, this.modelUrl, () => fn(this.world, signal));
       await this.commit(r.events);
       return r.result;
     }).catch((e) => { const { lastChapterAt } = this.world; this.world = structuredClone(this.saved); this.world.lastChapterAt = lastChapterAt; throw e; });
@@ -53,15 +56,28 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
 
   start(stopAt: number | null = null) {
     if (this.status.running) { this.setStatus({ stopAt }); return; }
-    this.abort = new AbortController();
     this.setStatus({ running: true, error: null, stopAt });
     void this.loop();
   }
 
+  /** Ends what is being thought right now. What comes afterwards gets a fresh signal, so a world that stands still can be changed too. */
+  private halt() { this.abort.abort(); this.abort = new AbortController(); }
   async pause() {
     this.setStatus({ running: false, thinking: [] });
-    this.abort.abort();
+    this.halt();
     await this.queue; await Promise.allSettled([...this.side]);
+  }
+  /** Like a pause, but a chapter in the making is given up as well. The next start writes it again from the stored events. */
+  async close() { this.closing.abort(); await this.pause(); }
+
+  /** Another model server for this world, from the next question on. */
+  async useModel(url: string | null) {
+    this.modelUrl = url;
+    if (!this.status.running) return;
+    this.halt();
+    const { signal } = this.abort;
+    await this.queue;
+    if (this.status.running && signal === this.abort.signal) { this.setStatus({ error: null, retrying: false }); void this.loop(); }
   }
 
   private async loop() {
@@ -72,13 +88,13 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
       if (!living(w).length) { this.setStatus({ running: false, error: null }); void this.chapter(true); break; }
       if ((this.status.stopAt !== null && w.t >= this.status.stopAt) || (end !== null && dayOf(w, w.t) > end)) { this.setStatus({ running: false, stopAt: null }); void this.chapter(true); break; }
       try {
-        await this.change((world, s) => this.turn(world, s));
+        await this.change((world, s) => this.turn(world, s), signal);
         failures = 0;
         if (this.status.error) this.setStatus({ error: null });
         this.maybeChapter();
       } catch (e) {
         if (signal.aborted) break;
-        if (e instanceof ModelGone) { this.setStatus({ running: false, thinking: [], error: e.info, retrying: false }); this.abort.abort(); break; }
+        if (e instanceof ModelGone) { this.setStatus({ running: false, thinking: [], error: e.info, retrying: false }); this.halt(); break; }
         failures++;
         console.error(`run ${this.id}:`, (e as Error).message);
         if (failures > 40) { this.setStatus({ running: false, error: errorInfo(e), retrying: false, thinking: [] }); break; }
@@ -155,11 +171,11 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
       const list = (await this.store.between(this.id, t0 === 0 ? -1 : t0, t1));
       const pick = list.length > 130 ? list.filter((e, i) => e.weight > 0 || i % Math.ceil(list.length / 90) === 0).slice(-150) : list;
       const before = chapters.slice(-2).map((c) => `${c.title}: ${c.text}`).join(' ');
-      const c = await this.brain.narrate(w, pick, before);
+      const c = await askFor(this.id, this.modelUrl, () => this.brain.narrate(w, pick, before, this.closing.signal));
       this.world.lastChapterAt = Math.max(this.world.lastChapterAt, t1);
       const id = await this.store.addChapter(this.id, step, t0, t1, c);
       this.emit('message', { type: 'chapter', chapter: { ...c, id, step, t0, t1 } });
-    })().catch((e) => console.error(`chapter ${this.id}:`, (e as Error).message)).finally(() => { this.chapterBusy = false; this.side.delete(job); });
+    })().catch((e) => { if (!this.closing.signal.aborted) console.error(`chapter ${this.id}:`, (e as Error).message); }).finally(() => { this.chapterBusy = false; this.side.delete(job); });
     this.side.add(job);
   }
 }

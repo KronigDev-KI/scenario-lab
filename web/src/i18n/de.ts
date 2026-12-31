@@ -3,7 +3,7 @@ type P = Record<string, string | number>;
 export const de = {
   brand: 'Szenario-Labor', language: 'Sprache der Oberfläche', overview: 'Zur Übersicht', loading: 'Welt wird geladen …', cancel: 'Abbrechen', remove: (n: string) => `${n} entfernen`,
   day: (n: number) => `Tag ${n}`, moment: (d: number, clock: string) => `Tag ${d}, ${clock}`, people: (n: number) => (n === 1 ? '1 Person' : `${n} Personen`), alive: (a: number, n: number) => (a === n ? `${n} Personen` : `${a} von ${n} leben noch`),
-  model: { offline: 'Server nicht erreichbar', asleep: 'Modell startet mit der nächsten Welt', speed: (n: number) => `${n} Tokens/s` },
+  model: { offline: 'Server nicht erreichbar', asleep: 'Modell startet mit der nächsten Welt', waiting: 'Modell startet, sobald die Welt lebt', speed: (n: number) => `${n} Tokens/s` },
 
   login: {
     welcome: 'Schön, dass du wieder da bist', first: 'Leg dein Passwort fest', firstHelp: 'Danach kommt nur noch rein, wer es kennt. Mindestens 8 Zeichen.', password: 'Passwort', repeat: 'Passwort wiederholen', enter: 'Anmelden', create: 'Festlegen und loslegen', mismatch: 'Die beiden Passwörter sind verschieden.', show: 'Passwort zeigen', hide: 'Passwort verbergen',
@@ -11,7 +11,7 @@ export const de = {
   },
   home: {
     title: 'Was passiert, wenn …', label: 'Dein Szenario', placeholder: 'Beschreib eine Lage, einen Ort und wer dort ist. Ein Satz genügt.', fewer: 'Weniger Personen', more: 'Mehr Personen', create: 'Welt entwerfen', creating: 'Entsteht …',
-    stages: { world: 'Welt', people: 'Personen', things: 'Dinge und Beziehungen' }, worlds: 'Deine Welten', drafts: 'Entwürfe', running: 'läuft', branch: 'Abzweigung', open: (n: string) => `${n} öffnen`, remove: (n: string) => `${n} löschen`, removeAsk: 'Endgültig löschen?',
+    stages: { world: 'Welt', people: 'Personen', things: 'Dinge und Beziehungen' }, worlds: 'Deine Welten', drafts: 'Entwürfe', running: 'läuft', branch: 'Abzweigung', open: (n: string) => `${n} öffnen`, export: (n: string) => `${n} exportieren`, remove: (n: string) => `${n} löschen`, removeAsk: 'Endgültig löschen?',
     ideas: [
       ['Eingesperrt', 'Zehn Fremde wachen in einem verschlossenen Raum auf. Niemand weiß, warum. Essen und Wasser reichen nicht für alle.', 10],
       ['Dorf im Winter', 'Ein abgelegenes Bergdorf im Winter. Die Straße ist zu. Jeder kennt jeden, und jeder hat etwas zu verbergen.', 10],
@@ -36,12 +36,13 @@ export const de = {
   rules: {
     title: 'Regeln dieser Welt', pace: 'Tempo', paces: { detailed: 'Genau', normal: 'Normal', fast: 'Zeitraffer' }, paceHelp: { detailed: 'Jede Kleinigkeit, lange Gespräche. Ein Tag dauert sehr lange.', normal: 'Gespräche ausführlich, Ruhe wird gerafft.', fast: 'Kurze Gespräche, große Zeitsprünge. Gut für viele Tage.' },
     director: 'Regie', directors: ['Aus', 'Ab und zu', 'Oft'], directorHelp: 'Ein unsichtbarer Regisseur wirft Wendungen ein, damit es nicht einschläft.', needs: 'Hunger und Durst sind echt', death: 'Figuren können sterben',
+    model: 'Eigenes Modell', modelShared: 'Gemeinsames Modell', modelHelp: 'Adresse eines eigenen Modell-Servers, etwa eines zweiten Pods. Leer heißt: Diese Welt teilt sich das Modell mit den anderen.', modelBad: 'Das ist keine vollständige Adresse. Beispiel: http://server:8080', modelSet: 'Diese Welt denkt jetzt mit ihrem eigenen Modell', modelReset: 'Diese Welt nutzt wieder das gemeinsame Modell',
   },
   god: {
     label: 'Ereignis auslösen', placeholder: 'Greif ein: Der Strom fällt aus. Ein Brief liegt vor der Tür …', send: 'Geschehen lassen', sending: 'Geschieht …', addItem: 'Etwas hinlegen', addPerson: 'Neue Person', rules: 'Regeln', itemTitle: 'Etwas in die Welt legen', put: 'Hinlegen', putDone: (n: string) => `${n} liegt jetzt dort`,
     personTitle: 'Jemand Neues kommt dazu', role: 'Beruf oder Rolle', character: 'Wesen: eine Stärke, eine Schwäche', goal: 'Was will diese Person hier?', letIn: 'Hereinlassen', arrived: (n: string) => `${n} ist angekommen`, soon: 'Kommt gleich. Die Figuren denken noch zu Ende.', itemName: 'Name des Gegenstands', itemPlaceholder: 'Was? z. B. Schlüssel',
   },
-  run: { tabs: { feed: 'Geschehen', chronicle: 'Chronik', relations: 'Beziehungen' }, disconnected: 'Verbindung zum Server verloren. Sie wird automatisch wiederhergestellt.', retrying: 'Nächster Versuch läuft.', branchTitle: (title: string, d: number, clock: string) => `${title} · ab Tag ${d}, ${clock}`, branched: 'Neue Abzweigung. Das Original bleibt, wie es ist.' },
+  run: { export: 'Ganze Welt als Datei exportieren', tabs: { feed: 'Geschehen', chronicle: 'Chronik', relations: 'Beziehungen' }, disconnected: 'Verbindung zum Server verloren. Sie wird automatisch wiederhergestellt.', retrying: 'Nächster Versuch läuft.', branchTitle: (title: string, d: number, clock: string) => `${title} · ab Tag ${d}, ${clock}`, branched: 'Neue Abzweigung. Das Original bleibt, wie es ist.' },
   stage: { noWebgl: 'Dieser Browser kann kein WebGL anzeigen. Die Simulation läuft trotzdem, rechts kannst du alles lesen.', attacks: 'greift an' },
   feed: { whispers: (n: string) => `flüstert ${n}`, to: (n: string) => `zu ${n}`, about: (n: string) => `über ${n}`, thoughts: 'Gedanken', hideSmall: 'Kleinigkeiten ausblenden', first: 'Die ersten Gedanken entstehen gerade. Das dauert ein paar Sekunden.', empty: 'Hier steht, was alle denken, sagen und tun, sobald du die Welt leben lässt.', jump: 'Zu diesem Moment springen', everywhere: 'überall', down: 'Nach unten' },
   chronicle: { empty: 'Alle paar Stunden Spielzeit entsteht hier ein Kapitel: was geschah, wie sich die Lage verändert hat und was der Wendepunkt war.', until: (clock: string) => `bis ${clock}`, turning: (x: string) => `Wendepunkt: ${x}` },

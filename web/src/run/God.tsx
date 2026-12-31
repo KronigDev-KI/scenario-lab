@@ -1,9 +1,11 @@
 import { CloudLightning, PackagePlus, Send, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import type { Intervention } from '../../../server/src/god.ts';
+import { ModelUrl } from '../../../server/src/build.ts';
 import { PACES, type World } from '../../../server/src/world.ts';
 import { useT } from '../i18n/index.tsx';
-import { Segments } from '../ui/ui.tsx';
+import { api } from '../api.ts';
+import { Segments, useAct } from '../ui/ui.tsx';
 import { GiveItem } from './PersonPanel.tsx';
 
 type Act = (a: Intervention, done?: string) => Promise<boolean>;
@@ -19,7 +21,19 @@ export function RulesForm({ rules, onChange }: { rules: World['rules']; onChange
   </div>;
 }
 
-export function God({ w, act }: { w: World; act: Act }) {
+/** The address of a model server for one world alone. Empty means the shared one. */
+export function ModelField({ value, onChange, onDone }: { value: string; onChange: (v: string) => void; onDone?: () => void }) {
+  const ui = useT(), t = ui.rules, bad = !!value.trim() && !ModelUrl.safeParse(value).success;
+  return <div className="own-model"><label className="lab">{t.model}<input className="field small" type="url" inputMode="url" autoComplete="off" spellCheck={false} maxLength={500} placeholder={t.modelShared} aria-invalid={bad} aria-describedby="model-help" value={value} onChange={(e) => onChange(e.target.value)} onBlur={onDone} onKeyDown={(e) => { if (e.key === 'Enter' && onDone) { e.preventDefault(); e.currentTarget.blur(); } }} /></label>
+    <small id="model-help" className={bad ? 'bad' : undefined} role={bad ? 'alert' : undefined}>{bad ? t.modelBad : t.modelHelp}</small></div>;
+}
+function OwnModel({ id, url, onSaved }: { id: number; url: string | null; onSaved: (url: string | null) => void }) {
+  const t = useT().rules, run = useAct(), [v, set] = useState(url ?? '');
+  const save = async () => { const next = v.trim() || null; if (next === url || (next && !ModelUrl.safeParse(next).success)) return; if (await run(() => api.setModel(id, next), next ? t.modelSet : t.modelReset)) onSaved(next); };
+  return <ModelField value={v} onChange={set} onDone={() => void save()} />;
+}
+
+export function God({ w, act, id, modelUrl, onModel }: { w: World; act: Act; id: number; modelUrl: string | null; onModel: (url: string | null) => void }) {
   const ui = useT(), t = ui.god, [tab, setTab] = useState<Tab | null>(null), [text, setText] = useState(''), [busy, setBusy] = useState(false), [where, setWhere] = useState(w.places[0]!.id);
   const [n, setN] = useState({ name: '', age: 35, role: '', character: '', goal: '', secret: '' });
   const place = w.places.some((p) => p.id === where) ? where : w.places[0]!.id;
@@ -31,7 +45,7 @@ export function God({ w, act }: { w: World; act: Act }) {
       <div className="row"><input required className="field small grow" placeholder={ui.editor.name} aria-label={ui.editor.name} maxLength={24} value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} /><input required className="field small num" type="number" min={18} max={110} aria-label={ui.editor.age} value={n.age} onChange={(e) => setN({ ...n, age: Number(e.target.value) })} />{Places}</div>
       <input required className="field small" placeholder={t.role} aria-label={ui.editor.role} maxLength={80} value={n.role} onChange={(e) => setN({ ...n, role: e.target.value })} /><input required className="field small" placeholder={t.character} aria-label={ui.editor.character} maxLength={400} value={n.character} onChange={(e) => setN({ ...n, character: e.target.value })} />
       <input required className="field small" placeholder={t.goal} aria-label={ui.editor.goal} maxLength={300} value={n.goal} onChange={(e) => setN({ ...n, goal: e.target.value })} /><div className="row"><input className="field small grow" placeholder={ui.editor.secret} aria-label={ui.editor.secret} maxLength={300} value={n.secret} onChange={(e) => setN({ ...n, secret: e.target.value })} /><button type="submit" className="btn small">{t.letIn}</button></div></form>}
-    {tab === 'rules' && <div className="god-more"><h3>{ui.rules.title}</h3><RulesForm rules={w.rules} onChange={(r) => void act({ type: 'rules', ...r })} /></div>}
+    {tab === 'rules' && <div className="god-more"><h3>{ui.rules.title}</h3><RulesForm rules={w.rules} onChange={(r) => void act({ type: 'rules', ...r })} /><OwnModel key={id} id={id} url={modelUrl} onSaved={onModel} /></div>}
     <form className="god-bar" onSubmit={async (e) => { e.preventDefault(); if (!text.trim() || busy) return; setBusy(true); if (await act({ type: 'event', text: text.trim() })) setText(''); setBusy(false); }}>
       <CloudLightning size={18} aria-hidden /><input placeholder={t.placeholder} aria-label={t.label} maxLength={600} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
       <button type="submit" className="btn primary small" aria-label={t.send} disabled={!text.trim() || busy}><Send size={16} className="only-small" /><span>{busy ? t.sending : t.send}</span></button>
