@@ -22,11 +22,10 @@ export function StageView({ world, events = [], selected = null, onSelect, think
         // Names that would cover each other move up one line.
         const taken: { x: number; y: number; w: number }[] = [];
         for (const a of people.sort((p, q) => q.y - p.y)) { const w = (tags.current.get(a.id)?.lastElementChild as HTMLElement | null)?.textContent!.length! * 7 + 20 || 60; for (let hit; (hit = taken.find((o) => Math.abs(o.x - a.x) < (o.w + w) / 2 && Math.abs(o.y - a.y) < 20));) a.y = hit.y - 20.5; taken.push({ x: a.x, y: a.y, w }); }
-        // The name of a place moves down a little if it has to. Further away it would name the wrong place, so it hides.
+        // The name of a place looks for a free spot on its own floor. Anywhere else it would name the wrong place, so it hides.
         for (const a of places) {
-          const small = innerWidth <= 560, w = (tags.current.get(a.id)?.textContent?.length ?? 8) * (small ? 6.4 : 7.8), y = a.y, covered = () => taken.some((o) => Math.abs(o.x - a.x) < (o.w + w) / 2 && a.y + 20 > o.y - 22 && a.y < o.y);
-          for (let n = 0; n < 5 && covered(); n++) a.y += small ? 5 : 9;
-          if (covered()) { a.y = y; a.visible = false; } else if (a.visible) taken.push({ x: a.x, y: a.y + 21, w });
+          const small = innerWidth <= 560, w = (tags.current.get(a.id)?.textContent?.length ?? 8) * (small ? 6.4 : 7.8), free = a.spots.find((s) => !taken.some((o) => Math.abs(o.x - s.x) < (o.w + w) / 2 && s.y + 9 > o.y - 21 && s.y - 9 < o.y));
+          if (!free) a.visible = false; else if (a.visible) { a.x = free.x; a.y = free.y; taken.push({ x: a.x, y: a.y + 10, w }); }
         }
         for (const a of [...people, ...places]) { const el = tags.current.get(a.id); if (el) { el.style.transform = `translate(${a.x.toFixed(1)}px, ${a.y.toFixed(1)}px)`; el.style.visibility = a.visible ? 'visible' : 'hidden'; } }
       }, interactive);

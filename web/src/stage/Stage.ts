@@ -33,6 +33,8 @@ let halo: THREE.Texture | null = null;
 const glow = () => { if (halo) return halo; const c = document.createElement('canvas'), g = c.getContext('2d')!; c.width = c.height = 128; const r = g.createRadialGradient(64, 64, 0, 64, 64, 64); r.addColorStop(0, 'rgba(255,214,140,.75)'); r.addColorStop(0.35, 'rgba(255,180,90,.22)'); r.addColorStop(1, 'rgba(255,170,80,0)'); g.fillStyle = r; g.fillRect(0, 0, 128, 128); halo = new THREE.CanvasTexture(c); halo.colorSpace = THREE.SRGBColorSpace; return halo; };
 
 export type Anchor = { id: string; x: number; y: number; visible: boolean };
+/** A place offers several spots for its name, all on its own floor, the best one first. */
+export type PlaceAnchor = Anchor & { spots: { x: number; y: number }[] };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const VIEW = new THREE.Vector3(0.46, 0.74, 0.62).normalize(), LAMPS = 8, HIGH = 1.45, LOW = 0.16;
 
@@ -52,7 +54,7 @@ export class Stage {
   private focus: THREE.Vector3 | null = null; private zoom = 0;
   private radius = 10; private touched = false; private slow = 0; private busyUntil = 0;
   private observer: ResizeObserver; private seen = true; private watch: IntersectionObserver;
-  private host: HTMLElement; private onAnchors: (people: Anchor[], places: Anchor[]) => void;
+  private host: HTMLElement; private onAnchors: (people: Anchor[], places: PlaceAnchor[]) => void;
   selected: string | null = null;
   /** Pixels at the lower edge that something else covers. */
   inset = 24;
@@ -60,7 +62,7 @@ export class Stage {
   top = 20;
   onPick: (id: string | null) => void = () => {};
 
-  constructor(host: HTMLElement, onAnchors: (people: Anchor[], places: Anchor[]) => void, interactive = true) {
+  constructor(host: HTMLElement, onAnchors: (people: Anchor[], places: PlaceAnchor[]) => void, interactive = true) {
     this.host = host; this.onAnchors = onAnchors;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -297,6 +299,13 @@ export class Stage {
     if (this.focus) { const k = Math.min(1, dt * 4), d = this.camera.position.clone().sub(this.controls.target); this.controls.target.lerp(this.focus, k); if (d.length() > this.zoom) d.multiplyScalar(1 - k * 0.35); this.camera.position.copy(this.controls.target).add(d); }
     this.controls.update();
     this.renderer.render(this.scene, this.camera);
-    this.onAnchors([...this.figures].map(([id, f]) => ({ id, ...this.project(f.group.position, f.sleeping || !f.alive ? 0.6 : 1.32) })), this.world.places.map((p) => ({ id: p.id, ...this.project(this.at(p, p.w / 2, p.h), 0) })));
+    this.onAnchors([...this.figures].map(([id, f]) => ({ id, ...this.project(f.group.position, f.sleeping || !f.alive ? 0.6 : 1.32) })), this.world.places.map((p) => this.sign(p)));
   };
+  private sign(p: Place): PlaceAnchor {
+    const at = (x: number, z: number) => this.project(this.at(p, p.w * x, p.h * z), 0), few = [0.5, 0.25, 0.75], nearest = (l: { x: number; y: number; visible: boolean }[]) => l.sort((a, b) => b.y - a.y);
+    // In a corridor the name stands in the middle, in a room at the edge towards the viewer, then wherever there is space.
+    const dx = 0.5 / p.w, dz = 0.5 / p.h, edges = nearest([at(0.5, 1 - dz), at(1 - dx, 0.5), at(0.5, dz), at(dx, 0.5)]), inside = few.flatMap((x) => few.map((z) => at(x, z)));
+    const spots = Math.min(p.w, p.h) < 3 && Math.max(p.w, p.h) > 6 ? inside : [...edges, ...nearest(inside), ...nearest([at(dx * 2, 1 - dz), at(1 - dx * 2, 1 - dz), at(1 - dx, 1 - dz * 2), at(1 - dx, dz * 2)])];
+    return { id: p.id, ...spots[0]!, spots };
+  }
 }

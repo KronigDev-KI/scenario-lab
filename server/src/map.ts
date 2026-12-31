@@ -1,7 +1,7 @@
 /** Where places lie and what stands in them, worked out from how they are connected and described. */
 import type { Place, World } from './world.ts';
 
-export const SETTINGS = ['sea', 'snow', 'meadow', 'forest', 'desert', 'city', 'rock', 'space'] as const;
+export const SETTINGS = ['sea', 'snow', 'meadow', 'forest', 'desert', 'city', 'cellar', 'rock', 'space'] as const;
 export type Setting = (typeof SETTINGS)[number];
 
 /* ---------- what a description mentions ---------- */
@@ -68,6 +68,9 @@ export function furnish(props: string[], description: string, indoor: boolean): 
   return out;
 }
 
+/** A cellar is dug into soil. Caves and mines are rock. */
+export const buried = (text: string) => /keller|bunker|unterirdisch|cellar|basement|underground/.test(text.toLowerCase()) && !/höhle|bergwerk|stollen|\bcave|\bmine\b/.test(text.toLowerCase());
+
 /** What lies around the places. The model names it for new worlds; older ones give it away by their words and grounds. */
 export function settingOf(w: Pick<World, 'premise' | 'setting'> & { places: Pick<Place, 'name' | 'description' | 'ground' | 'indoor'>[] }): Setting {
   if (w.setting) return w.setting;
@@ -76,7 +79,7 @@ export function settingOf(w: Pick<World, 'premise' | 'setting'> & { places: Pick
   if (/insel|strand|meer|küste|island|beach|\bsea\b|ocean|coast|\bschiff|\bship\b/.test(text) || (has('sand') && has('water'))) return 'sea';
   if (has('snow') || /schnee|winter|snow/.test(text)) return 'snow';
   if (/wüste|desert/.test(text) || has('sand')) return 'desert';
-  if (w.places.every((p) => p.indoor)) return /büro|firma|stadt|office|company|city/.test(text) ? 'city' : 'rock';
+  if (w.places.every((p) => p.indoor)) return buried(text) ? 'cellar' : /büro|firma|stadt|office|company|city/.test(text) ? 'city' : 'rock';
   return /wald|dschungel|forest|jungle/.test(text) ? 'forest' : 'meadow';
 }
 
@@ -85,6 +88,14 @@ export function settingOf(w: Pick<World, 'premise' | 'setting'> & { places: Pick
 type Box = Pick<Place, 'x' | 'y' | 'w' | 'h'>;
 type Spot = Box & Pick<Place, 'id' | 'indoor' | 'ground' | 'exits'> & { name?: string };
 const SIZE: Record<number, [number, number]> = { 1: [5, 4], 2: [7, 5], 3: [9, 7] };
+/** Its name says it only leads somewhere. An entrance or an exit does not. */
+const CORRIDOR = /(?<!ein|aus|zu)gang$|flur$|korridor|tunnel|hallway$|corridor|passage(?:way)?$/, NOOK = /abstell|kammer$|\bwc$|toilette$|closet|pantry|toilet$/;
+/** Width and depth of a place. A corridor is narrow and as long as the rooms along it need. */
+function footprint(p: Spot, size: number, all: Spot[]): [number, number] {
+  const name = (p.name ?? '').toLowerCase();
+  if (p.indoor && CORRIDOR.test(name)) return [Math.max([7, 9, 12][size - 1] ?? 7, Math.min(16, all.filter((o) => o !== p && linked(o, p)).length * 2.5)), 2];
+  return p.indoor && size === 1 && NOOK.test(name) ? [4, 3] : SIZE[size] ?? SIZE[1]!;
+}
 const linked = (a: Spot, b: Spot) => a.exits.includes(b.id) || b.exits.includes(a.id);
 const between = (a: Box, b: Box) => [Math.max(a.x - b.x - b.w, b.x - a.x - a.w), Math.max(a.y - b.y - b.h, b.y - a.y - a.h)] as const;
 
@@ -103,27 +114,32 @@ export function settle(p: Spot, placed: Spot[]) {
   if (!placed.length) { p.x = 0; p.y = 0; return; }
   const near = placed.filter((o) => linked(p, o)), hosts = near.length ? near : placed, all = [...placed, p];
   const cx = placed.reduce((a, o) => a + o.x + o.w / 2, 0) / placed.length, cy = placed.reduce((a, o) => a + o.y + o.h / 2, 0) / placed.length;
-  let best = Infinity, spot = [0, 0];
-  for (const o of hosts) for (let side = 0; side < 4; side++) {
-    const g = gapOf(p, o, all), flat = side < 2, room = flat ? [2 - p.h, o.h - 2] : [2 - p.w, o.w - 2];
+  let best = Infinity, spot = [0, 0, p.w, p.h];
+  // A corridor may run either way, everything else stays as it is.
+  const long = Math.max(p.w, p.h) >= 3 * Math.min(p.w, p.h), ways = long ? [[p.w, p.h], [p.h, p.w]] : [[p.w, p.h]];
+  for (const [w, h] of ways as [number, number][]) for (const o of hosts) for (let side = 0; side < 4; side++) {
+    const g = gapOf(p, o, all), flat = side < 2, room = flat ? [2 - h, o.h - 2] : [2 - w, o.w - 2];
     for (let s = room[0]!; s <= room[1]!; s += 0.5) {
-      const x = flat ? (side ? o.x - p.w - g : o.x + o.w + g) : o.x + s, y = flat ? o.y + s : side === 2 ? o.y + o.h + g : o.y - p.h - g, box = { ...p, x, y };
+      const x = flat ? (side ? o.x - w - g : o.x + o.w + g) : o.x + s, y = flat ? o.y + s : side === 2 ? o.y + o.h + g : o.y - h - g, box = { ...p, x, y, w, h };
       if (placed.some((q) => { const [dx, dy] = between(box, q); return Math.max(dx, dy) < gapOf(p, q, all) - 1e-6; })) continue;
       const far = near.reduce((a, q) => { const [dx, dy] = between(box, q); return a + Math.max(0, dx) + Math.max(0, dy); }, 0);
-      const x0 = Math.min(x, ...placed.map((q) => q.x)), x1 = Math.max(x + p.w, ...placed.map((q) => q.x + q.w)), y0 = Math.min(y, ...placed.map((q) => q.y)), y1 = Math.max(y + p.h, ...placed.map((q) => q.y + q.h));
-      const out = Math.hypot(x + p.w / 2 - cx, y + p.h / 2 - cy);
+      const x0 = Math.min(x, ...placed.map((q) => q.x)), x1 = Math.max(x + w, ...placed.map((q) => q.x + q.w)), y0 = Math.min(y, ...placed.map((q) => q.y)), y1 = Math.max(y + h, ...placed.map((q) => q.y + q.h));
+      const out = Math.hypot(x + w / 2 - cx, y + h / 2 - cy);
       // Water belongs to the edge, houses to the back where they hide nothing, and edges line up.
       const score = far * 3 + (x1 - x0 + y1 - y0) * 0.5 + Math.abs(x1 - x0 - (y1 - y0) * 1.3) * 0.25 + out * (p.ground === 'water' ? -0.35 : 0.25) + (p.indoor && !o.indoor ? (x + y) * 0.06 : 0) + (s === 0 ? -0.3 : 0);
-      if (score < best - 1e-9) { best = score; spot = [x, y]; }
+      if (score < best - 1e-9) { best = score; spot = [x, y, w, h]; }
     }
   }
-  if (best === Infinity) spot = [Math.max(...placed.map((q) => q.x + q.w)) + 2, 0];
-  p.x = spot[0]!; p.y = spot[1]!;
+  if (best === Infinity) spot = [Math.max(...placed.map((q) => q.x + q.w)) + 2, 0, p.w, p.h];
+  [p.x, p.y, p.w, p.h] = spot as [number, number, number, number];
 }
+
+/** The size of a place that is added later. */
+export const fit = (p: Spot, all: Spot[]) => { [p.w, p.h] = footprint(p, 1, all); };
 
 /** Lay out a whole world, following the ways from the first place on. */
 export function layout(places: Spot[], sizes?: number[]) {
-  if (sizes) places.forEach((p, i) => { [p.w, p.h] = SIZE[sizes[i] ?? 1]!; });
+  if (sizes) places.forEach((p, i) => { [p.w, p.h] = footprint(p, sizes[i] ?? 1, places); });
   const left = [...places], done: Spot[] = [];
   while (left.length) {
     const reach = (p: Spot) => (done.length && !done.some((o) => linked(o, p)) ? 100 : 0) + (p.ground === 'water' ? 10 : 0);

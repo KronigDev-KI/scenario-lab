@@ -49,7 +49,7 @@ The server listens on this computer only. If you open it to your network with `H
 Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
 
 ```
-docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.1.1
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.1.2
 ```
 
 Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:

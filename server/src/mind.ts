@@ -2,7 +2,8 @@
 import { canTalk, allMoves, legalMoves, menu, others, type Move, witness } from './actions.ts';
 import { type Language, texts } from './i18n/index.ts';
 import { ask, prose, text, type Schema } from './llm.ts';
-import { building, furnish, HOUSEHOLD, sensible, SETTINGS, settle, type Setting } from './map.ts';
+import { type Gender, slots } from './cast.ts';
+import { building, buried, fit, furnish, HOUSEHOLD, sensible, SETTINGS, settle, type Setting } from './map.ts';
 import { GROUNDS, ITEM_KINDS, PROPS, type ItemKind, type Person, type Place, type World, type WorldEvent, clamp, clockOf, connect, dayOf, disconnect, hurt, itemsOf, living, newId, person, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
 
 const obj = (properties: Record<string, unknown>): Schema => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
@@ -94,7 +95,7 @@ export function applyEffects(w: World, effects: Effect[], placeId: string, by: P
       const from = at(e.from), known = [...w.places];
       const n: Place = { id: newId(w, 'o'), name: e.name, description: e.description, indoor: e.indoor, ground: e.ground, x: 0, y: 0, w: 5, h: 4, props: furnish([], e.description, e.indoor), exits: [], facts: [], talk: 0, quietUntil: 0 };
       w.places.push(n); if (from) connect(w, from.id, n.id);
-      settle(n, known);
+      fit(n, w.places); settle(n, known);
     }
   }
   return out;
@@ -203,6 +204,7 @@ export async function invent(idea: string, count: number, language: Language, on
   let plan = await draw();
   // Now and then the model slips into English in the middle of a German sentence.
   if (language === 'de' && (plan.premise.match(/\b(the|and|of|with|to|only|by)\b/gi)?.length ?? 0) > 1) plan = await draw();
+  if (plan.setting === 'rock' && buried(idea)) plan.setting = 'cellar';
   const titles = [...new Set(plan.places)], pairs = titles.flatMap((a, i) => titles.slice(i + 1).map((b) => `${a} | ${b}`));
   const site = await ask<{ places: Record<string, Omit<Draft['places'][number], 'name' | 'exits' | 'facts'>>; paths: string[] }>({
     system, user: t.inventPlaces({ idea, premise: plan.premise, places: titles }),
@@ -222,12 +224,13 @@ export async function invent(idea: string, count: number, language: Language, on
   const head = t.inventHead({ idea, ...world });
 
   onStage('people');
-  const people: Draft['people'] = [];
-  const Person = obj({ name: text(16, 2), age: int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), secret: text(300, 10), place: somewhere });
+  const people: Draft['people'] = [], cast = slots(idea, count);
+  // The gender comes before the name, so the name follows it.
+  const Person = (g: Gender | null) => obj({ gender: g ? { const: g } : { enum: ['man', 'woman'] }, name: text(16, 2), age: int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), secret: text(300, 10), place: somewhere });
   while (people.length < count) {
-    const n = Math.min(4, count - people.length);
-    const r = await ask<{ people: Draft['people'] }>({ system, user: t.inventPeople(head, people, n), schema: obj({ people: list(Person, n, n) }), maxTokens: 450 * n, temperature: 0.65, signal });
-    for (const p of r.people) if (people.length < count) {
+    const who = cast.slice(people.length, people.length + 4);
+    const r = await ask<{ people: Record<string, Draft['people'][number] & { gender: Gender }> }>({ system, user: t.inventPeople(head, people, who), schema: obj({ people: obj(Object.fromEntries(who.map((g, i) => [`person${i + 1}`, Person(g)]))) }), maxTokens: 460 * who.length, temperature: 0.65, signal });
+    for (const { gender: _, ...p } of Object.values(r.people)) if (people.length < count) {
       const first = p.name.trim().split(' ')[0]!;
       people.push({ ...p, role: noStop(p.role), name: people.some((x) => x.name === first) ? `${first} ${'BCDEFGH'[people.length % 7]}` : first });
     }

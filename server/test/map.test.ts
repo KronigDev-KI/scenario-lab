@@ -43,6 +43,18 @@ test('the surroundings follow from the words when nobody named them', () => {
   assert.equal(at('Eine unbewohnte Insel.', 'sand', false), 'sea');
   assert.equal(at('Sechs Leute auf einer Raumstation.', 'concrete', true), 'space');
   assert.equal(at('Ten strangers in a locked room.', 'concrete', true), 'rock');
+  assert.equal(at('Sechs Leute sitzen in einem Keller fest.', 'concrete', true), 'cellar');
+});
+
+test('a corridor is long and narrow and still touches every room it leads to', () => {
+  const at = (name: string, exits: string[]) => ({ name, description: '', indoor: true, ground: 'concrete' as const, size: name === 'Hauptraum' ? 3 : 1, props: [], exits, facts: [] });
+  for (const hall of ['Gang', 'Enger Gang', 'Flur', 'Hallway', 'Tunnel']) {
+    const d = { ...draft(), places: [at('Hauptraum', [hall]), at(hall, ['Lagerraum', 'Abstellraum']), at('Lagerraum', []), at('Abstellraum', [])] };
+    const w = build(d, 1), by = (n: string) => w.places.find((p) => p.name === n)!, g = by(hall);
+    assert.ok(Math.max(g.w, g.h) >= 3 * Math.min(g.w, g.h), `${hall} ${g.w}x${g.h}`); assert.ok(!overlap(w));
+    for (const n of ['Hauptraum', 'Lagerraum', 'Abstellraum']) assert.ok(touching(g, by(n)), `${hall} and ${n}`);
+  }
+  const w = build({ ...draft(), places: [at('Eingang', ['Ausgang']), at('Ausgang', [])] }, 1); assert.ok(w.places.every((p) => p.w === 5 && p.h === 4), 'an entrance is no corridor');
 });
 
 test('rooms that are connected share a wall, and nothing overlaps', () => {

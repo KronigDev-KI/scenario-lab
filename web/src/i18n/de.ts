@@ -31,7 +31,7 @@ export const de = {
   kinds: { food: 'Essen', drink: 'Trinken', medicine: 'Medizin', weapon: 'Waffe', tool: 'Werkzeug', other: 'Anderes' },
   grounds: { concrete: 'Beton', wood: 'Holz', tiles: 'Fliesen', metal: 'Metall', carpet: 'Teppich', grass: 'Gras', sand: 'Sand', earth: 'Erde', water: 'Wasser', snow: 'Schnee', stone: 'Stein' },
   props: { bed: 'Bett', table: 'Tisch', chair: 'Stuhl', shelf: 'Regal', wardrobe: 'Schrank', crate: 'Kiste', barrel: 'Fass', lamp: 'Lampe', stove: 'Herd', sink: 'Waschbecken', toilet: 'Toilette', sofa: 'Sofa', campfire: 'Feuerstelle', tree: 'Baum', bush: 'Busch', rock: 'Fels', well: 'Brunnen', fence: 'Zaun', boat: 'Boot', tent: 'Zelt', machine: 'Maschine', computer: 'Computer', door: 'Stahltür', altar: 'Altar', bar: 'Bar', car: 'Auto', plant: 'Pflanze', rug: 'Teppich', palm: 'Palme', reeds: 'Schilf', cave: 'Höhle', wreck: 'Wrack', debris: 'Trümmer', fireplace: 'Kamin', window: 'Fenster', bench: 'Bank', pool: 'Pool', statue: 'Statue', grave: 'Grab', stairs: 'Treppe', pier: 'Steg' },
-  settings: { sea: 'Meer', snow: 'Schnee', meadow: 'Wiesen', forest: 'Wald', desert: 'Wüste', city: 'Stadt', rock: 'Fels', space: 'Weltall' },
+  settings: { sea: 'Meer', snow: 'Schnee', meadow: 'Wiesen', forest: 'Wald', desert: 'Wüste', city: 'Stadt', cellar: 'Keller', rock: 'Fels', space: 'Weltall' },
 
   rules: {
     title: 'Regeln dieser Welt', pace: 'Tempo', paces: { detailed: 'Genau', normal: 'Normal', fast: 'Zeitraffer' }, paceHelp: { detailed: 'Jede Kleinigkeit, lange Gespräche. Ein Tag dauert sehr lange.', normal: 'Gespräche ausführlich, Ruhe wird gerafft.', fast: 'Kurze Gespräche, große Zeitsprünge. Gut für viele Tage.' },

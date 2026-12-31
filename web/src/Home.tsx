@@ -1,6 +1,7 @@
 import { ArrowRight, Minus, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { clockOf, dayOf, type World } from '../../server/src/world.ts';
+import { castOf } from '../../server/src/cast.ts';
 import type { InventStage } from '../../server/src/mind.ts';
 import { LanguageSwitch, useI18n } from './i18n/index.tsx';
 import { api, type DraftInfo, invent, type RunInfo } from './api.ts';
@@ -17,6 +18,8 @@ const STAGES: InventStage[] = ['world', 'people', 'things'];
 export function Home() {
   const { t, language } = useI18n(), act = useAct(), [idea, setIdea] = useState(''), [count, setCount] = useState(10), [stage, setStage] = useState<InventStage | null>(null), abort = useRef<AbortController | null>(null);
   const [runs, setRuns] = useState<RunInfo[] | null>(null), [drafts, setDrafts] = useState<DraftInfo[]>([]), [show, setShow] = useState<{ run: RunInfo; world: World } | null>(null);
+  /** A number in the text sets the number of people. Whoever changes it afterwards keeps their choice. */
+  const write = (text: string) => { const n = castOf(text).total; if (n && n !== castOf(idea).total) setCount(n); setIdea(text); };
   const load = useCallback(async () => { const r = await act(() => Promise.all([api.runs(), api.drafts()])); if (r) { setRuns(r[0]); setDrafts(r[1]); } else setRuns((x) => x ?? []); }, [act]);
   useEffect(() => { void load(); return () => abort.current?.abort(); }, [load]);
   // The stage shows the world under the pointer, otherwise the one that lives or was last seen.
@@ -36,7 +39,7 @@ export function Home() {
       <section className="ask">
         <h1>{t.home.title}</h1>
         <form onSubmit={(e) => { e.preventDefault(); void create(); }}>
-          <textarea className="field" rows={4} maxLength={3000} aria-label={t.home.label} placeholder={t.home.placeholder} value={idea} disabled={!!stage} onChange={(e) => setIdea(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void create(); }} />
+          <textarea className="field" rows={4} maxLength={3000} aria-label={t.home.label} placeholder={t.home.placeholder} value={idea} disabled={!!stage} onChange={(e) => write(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) void create(); }} />
           <div className="row"><div className="stepper"><button type="button" className="btn quiet icon" aria-label={t.home.fewer} disabled={count <= 1 || !!stage} onClick={() => setCount(count - 1)}><Minus size={16} /></button><output aria-live="polite">{t.people(count)}</output><button type="button" className="btn quiet icon" aria-label={t.home.more} disabled={count >= 20 || !!stage} onClick={() => setCount(count + 1)}><Plus size={16} /></button></div>
             <span className="grow" />{stage && <button type="button" className="btn quiet" onClick={() => abort.current?.abort()}>{t.cancel}</button>}<button type="submit" className="btn primary" disabled={idea.trim().length < 3 || !!stage}>{stage ? t.home.creating : t.home.create}</button></div>
           {stage && <ol className="stages">{STAGES.map((s) => <li key={s} data-state={s === stage ? 'now' : STAGES.indexOf(s) < STAGES.indexOf(stage) ? 'done' : 'next'}>{t.home.stages[s]}</li>)}</ol>}

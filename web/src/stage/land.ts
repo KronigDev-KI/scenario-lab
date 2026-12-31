@@ -9,7 +9,7 @@ export const SEA = -0.26;
 const GROUND: Record<string, string> = { concrete: '#a9adac', wood: '#a98a63', tiles: '#c3cccd', metal: '#8f9ba4', carpet: '#8f7a86', grass: '#8cb563', sand: '#f2dfb4', earth: '#a27f5b', water: '#dcc795', snow: '#f3f7fa', stone: '#a8a59e' };
 const AROUND: Record<Setting, { color: string; high: string; hill: number; trail: string; soil: string }> = {
   sea: { color: '#f2dfb4', high: '#94b765', hill: 0, trail: '#d8b87e', soil: '#c9a870' }, snow: { color: '#eef4f8', high: '#ffffff', hill: 0.7, trail: '#c7d3dd', soil: '#8b8078' }, meadow: { color: '#93bd68', high: '#a7c973', hill: 0.45, trail: '#c9a974', soil: '#8a6a4c' }, forest: { color: '#6f9a58', high: '#84aa62', hill: 0.5, trail: '#a98a63', soil: '#745a42' },
-  desert: { color: '#e8c78c', high: '#f3d9a4', hill: 0.6, trail: '#cfa86c', soil: '#c08f5c' }, city: { color: '#b9bfc0', high: '#c6cbcb', hill: 0, trail: '#e2ded2', soil: '#858b8e' }, rock: { color: '#837d7a', high: '#9b948e', hill: 0, trail: '#a39a8e', soil: '#6a625f' }, space: { color: '#8f9ba4', high: '#8f9ba4', hill: 0, trail: '#8f9ba4', soil: '#59646d' },
+  desert: { color: '#e8c78c', high: '#f3d9a4', hill: 0.6, trail: '#cfa86c', soil: '#c08f5c' }, city: { color: '#b9bfc0', high: '#c6cbcb', hill: 0, trail: '#e2ded2', soil: '#858b8e' }, cellar: { color: '#8b715a', high: '#9a7f66', hill: 0, trail: '#a3896f', soil: '#6b523d' }, rock: { color: '#837d7a', high: '#9b948e', hill: 0, trail: '#a39a8e', soil: '#6a625f' }, space: { color: '#8f9ba4', high: '#8f9ba4', hill: 0, trail: '#8f9ba4', soil: '#59646d' },
 };
 const step = (a: number, b: number, x: number) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const hash = (x: number, z: number) => { const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453; return s - Math.floor(s); };
@@ -20,12 +20,15 @@ export class Land {
   readonly group = new THREE.Group(); readonly setting: Setting; readonly half: [number, number]; readonly outdoors: boolean;
   private places: (Place & { cx: number; cz: number })[]; private trails: [number, number, number, number][] = []; private ponds: { x: number; z: number; rx: number; rz: number }[] = [];
   private sea: THREE.ShaderMaterial | null = null; private flakes: THREE.Points | null = null; private margin: number;
+  /** Everything lies below ground, so the earth stands up around the rooms. */
+  private dug: boolean;
 
   /** `x0`, `z0` is the middle of the map, which lies at the origin of the scene. */
   constructor(w: World, x0: number, z0: number) {
     this.setting = settingOf(w); this.outdoors = w.places.some((p) => !p.indoor);
     this.places = w.places.map((p) => ({ ...p, cx: p.x + p.w / 2 - x0, cz: p.y + p.h / 2 - z0 }));
-    this.margin = this.setting === 'rock' && !this.outdoors ? 1.5 : this.outdoors || this.setting === 'sea' ? (this.setting === 'sea' ? 2.9 : 3.4) : 3;
+    const dug = this.dug = (this.setting === 'rock' || this.setting === 'cellar') && !this.outdoors;
+    this.margin = dug ? 1.5 : this.outdoors || this.setting === 'sea' ? (this.setting === 'sea' ? 2.9 : 3.4) : 3;
     const xs = this.places.map((p) => Math.abs(p.cx) + p.w / 2), zs = this.places.map((p) => Math.abs(p.cz) + p.h / 2);
     this.half = [Math.max(...xs) + this.margin, Math.max(...zs) + this.margin];
     for (const p of this.places) if (p.ground === 'water' && !p.indoor) { // The water lies on the side that looks away from everything else.
@@ -47,7 +50,7 @@ export class Land {
     for (const p of this.places) { const f = this.far(p, x, z); if (f < d) { d = f; near = p; } }
     let h = 0; const hill = AROUND[this.setting].hill;
     if (this.setting === 'sea') h = -1.15 * step(0.7, 2.9, d + (wave(x * 0.45, z * 0.45) - 0.5) * 1.6);
-    else if (this.setting === 'rock' && near.indoor && !this.outdoors) { const dx = x - Math.max(near.cx - near.w / 2, Math.min(near.cx + near.w / 2, x)), dz = z - Math.max(near.cz - near.h / 2, Math.min(near.cz + near.h / 2, z)), l = Math.hypot(dx, dz) || 1; h = d > 0.12 ? Math.max(0, (-dx - dz) / l) * (1.35 + wave(x * 1.4, z * 1.4) * 0.5) - 0.06 : 0; }
+    else if (this.dug) { const dx = x - Math.max(near.cx - near.w / 2, Math.min(near.cx + near.w / 2, x)), dz = z - Math.max(near.cz - near.h / 2, Math.min(near.cz + near.h / 2, z)), l = Math.hypot(dx, dz) || 1; h = d > 0.12 ? Math.max(0, (-dx - dz) / l) * (1.35 + wave(x * 1.4, z * 1.4) * 0.5) - 0.06 : 0; }
     else h = hill * step(0.4, 3.2, d) * (wave(x * 0.32 + 3, z * 0.32) * 2.2 - 0.25) * (0.55 + 0.45 * step(-3, 3, -x - z));
     if (near.ground === 'stone' && !near.indoor) h += step(0, 1.6, d) * (1 - step(1.6, 3, d)) * 0.25;
     for (const o of this.ponds) { const e = Math.hypot((x - o.x) / o.rx, (z - o.z) / o.rz) + (wave(x * 0.9, z * 0.9) - 0.5) * 0.28; h = Math.min(h, h + (-0.85 - h) * step(1.02, 0.55, e)); }
@@ -119,7 +122,7 @@ export class Land {
 
   /** Trees, stones and grass around the places. What is tall stays at the back, where it hides nobody. */
   private grow(w: World) {
-    const rnd = chance(w.premise), [hx, hz] = this.half, all = new THREE.Group(), taken: [number, number, number][] = [], kinds: Record<Setting, [string[], string[], number]> = { sea: [['palm', 'palm', 'bush'], ['rock', 'bush'], 26], snow: [['snowpine'], ['rock', 'snowpine'], 34], meadow: [['tree', 'tree', 'bush'], ['bush', 'rock'], 24], forest: [['pine', 'pine', 'tree'], ['bush', 'pine', 'rock'], 60], desert: [['cactus', 'rock'], ['rock', 'cactus'], 16], city: [['block'], [], 14], rock: [['rock'], ['rock'], 10], space: [[], [], 0] };
+    const rnd = chance(w.premise), [hx, hz] = this.half, all = new THREE.Group(), taken: [number, number, number][] = [], kinds: Record<Setting, [string[], string[], number]> = { sea: [['palm', 'palm', 'bush'], ['rock', 'bush'], 26], snow: [['snowpine'], ['rock', 'snowpine'], 34], meadow: [['tree', 'tree', 'bush'], ['bush', 'rock'], 24], forest: [['pine', 'pine', 'tree'], ['bush', 'pine', 'rock'], 60], desert: [['cactus', 'rock'], ['rock', 'cactus'], 16], city: [['block'], [], 14], cellar: [[], [], 0], rock: [['rock'], ['rock'], 10], space: [[], [], 0] };
     const [tall, low, amount] = kinds[this.setting];
     for (let i = 0; i < amount * 14 && taken.length < amount; i++) {
       const x = (rnd() * 2 - 1) * (hx - 0.7), z = (rnd() * 2 - 1) * (hz - 0.7), [cx, cz] = this.clip(x, z); if (cx !== x || cz !== z) continue;

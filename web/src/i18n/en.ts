@@ -31,7 +31,7 @@ export const en: UiTexts = {
   kinds: { food: 'Food', drink: 'Drink', medicine: 'Medicine', weapon: 'Weapon', tool: 'Tool', other: 'Other' },
   grounds: { concrete: 'Concrete', wood: 'Wood', tiles: 'Tiles', metal: 'Metal', carpet: 'Carpet', grass: 'Grass', sand: 'Sand', earth: 'Earth', water: 'Water', snow: 'Snow', stone: 'Stone' },
   props: { bed: 'Bed', table: 'Table', chair: 'Chair', shelf: 'Shelf', wardrobe: 'Wardrobe', crate: 'Crate', barrel: 'Barrel', lamp: 'Lamp', stove: 'Stove', sink: 'Sink', toilet: 'Toilet', sofa: 'Sofa', campfire: 'Campfire', tree: 'Tree', bush: 'Bush', rock: 'Rock', well: 'Well', fence: 'Fence', boat: 'Boat', tent: 'Tent', machine: 'Machine', computer: 'Computer', door: 'Steel door', altar: 'Altar', bar: 'Bar', car: 'Car', plant: 'Plant', rug: 'Rug', palm: 'Palm', reeds: 'Reeds', cave: 'Cave', wreck: 'Wreck', debris: 'Debris', fireplace: 'Fireplace', window: 'Window', bench: 'Bench', pool: 'Pool', statue: 'Statue', grave: 'Grave', stairs: 'Stairs', pier: 'Pier' },
-  settings: { sea: 'Sea', snow: 'Snow', meadow: 'Meadows', forest: 'Forest', desert: 'Desert', city: 'City', rock: 'Rock', space: 'Space' },
+  settings: { sea: 'Sea', snow: 'Snow', meadow: 'Meadows', forest: 'Forest', desert: 'Desert', city: 'City', cellar: 'Cellar', rock: 'Rock', space: 'Space' },
 
   rules: {
     title: 'Rules of this world', pace: 'Pace', paces: { detailed: 'Detailed', normal: 'Normal', fast: 'Time-lapse' }, paceHelp: { detailed: 'Every little thing, long conversations. One day takes very long.', normal: 'Full conversations, quiet hours are shortened.', fast: 'Short conversations, big jumps in time. Good for many days.' },
