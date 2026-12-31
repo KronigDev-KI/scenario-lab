@@ -1,0 +1,150 @@
+/** The world and its hard rules. No model calls here: everything in this file is deterministic. */
+
+import { type Language, texts } from './i18n/index.ts';
+import type { Setting } from './map.ts';
+
+export const PROPS = ['bed', 'table', 'chair', 'shelf', 'wardrobe', 'crate', 'barrel', 'lamp', 'stove', 'sink', 'toilet', 'sofa', 'campfire', 'tree', 'bush', 'rock', 'well', 'fence', 'boat', 'tent', 'machine', 'computer', 'door', 'altar', 'bar', 'car', 'plant', 'rug', 'palm', 'reeds', 'cave', 'wreck', 'debris', 'fireplace', 'window', 'bench', 'pool', 'statue', 'grave', 'stairs', 'pier'] as const;
+export const GROUNDS = ['concrete', 'wood', 'tiles', 'metal', 'carpet', 'grass', 'sand', 'earth', 'water', 'snow', 'stone'] as const;
+export const ITEM_KINDS = ['food', 'drink', 'medicine', 'weapon', 'tool', 'other'] as const;
+/** Everything a person can do. The order gives each move its number in the prompt. */
+export const MOVES = ['say', 'go', 'take', 'give', 'drop', 'hide', 'eat', 'drink', 'sleep', 'search', 'attack', 'wake', 'treat', 'act', 'wait'] as const;
+export type MoveId = (typeof MOVES)[number];
+export const PACES = ['detailed', 'normal', 'fast'] as const;
+export type ItemKind = (typeof ITEM_KINDS)[number];
+
+export type Needs = { hunger: number; thirst: number; fatigue: number; stress: number };
+/** `turn` groups what was noticed between two decisions. */
+export type Memory = { t: number; text: string; weight: number; turn?: number };
+export type Relation = { value: number; note: string };
+export type Person = {
+  id: string; name: string; age: number; role: string; character: string; goal: string; secret: string; voice: string;
+  color: number; placeId: string; needs: Needs; health: number; alive: boolean; diedAt?: number; cause?: string;
+  sleeping: boolean; nextAt: number; doing: string; mood: string; plan: string; self: string;
+  memories: Memory[]; relations: Record<string, Relation>; reflectedAt: number;
+  /** Start of the recent part of the prompt. It moves in jumps, so the text in between only grows. */
+  logFrom: number; turn: number;
+};
+export type Place = {
+  id: string; name: string; description: string; indoor: boolean; ground: (typeof GROUNDS)[number];
+  x: number; y: number; w: number; h: number; props: string[]; exits: string[]; facts: string[]; talk: number; quietUntil: number;
+};
+export type Item = { id: string; name: string; kind: ItemKind; qty: number; placeId: string | null; ownerId: string | null; hiddenBy: string | null };
+export type Rules = {
+  needs: boolean; death: boolean; director: 0 | 1 | 2; pace: (typeof PACES)[number]; hungerFactor: number; endDay: number | null;
+};
+export type World = {
+  language: Language; t: number; startMinute: number; seed: number; premise: string; tone: string; rules: Rules; setting?: Setting;
+  people: Person[]; places: Place[]; items: Item[]; nextId: number; lastDirectorAt: number; lastChapterAt: number;
+};
+
+export type EventKind = 'speech' | 'thought' | 'move' | 'action' | 'item' | 'fight' | 'death' | 'sleep' | 'world' | 'god' | 'relation' | 'system';
+export type WorldEvent = {
+  t: number; kind: EventKind; placeId: string | null; actorId: string | null; targetId: string | null; text: string;
+  /** 0 to 3: how much it matters for the chronicle. */
+  weight: number; quiet?: boolean; delta?: number;
+};
+
+export const DAY = 1440;
+export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+export const dayOf = (w: Pick<World, 'startMinute'>, t: number) => Math.floor((w.startMinute + t) / DAY) + 1;
+export const clockOf = (w: Pick<World, 'startMinute'>, t: number) => {
+  const m = Math.floor(w.startMinute + t) % DAY;
+  return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+};
+
+export function random(w: World): number {
+  w.seed = (w.seed + 0x6d2b79f5) | 0;
+  let x = Math.imul(w.seed ^ (w.seed >>> 15), 1 | w.seed);
+  x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+  return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+}
+export const newId = (w: World, prefix: string) => `${prefix}${w.nextId++}`;
+
+export const person = (w: World, id: string | null) => w.people.find((p) => p.id === id);
+export const place = (w: World, id: string | null) => w.places.find((p) => p.id === id);
+export const living = (w: World) => w.people.filter((p) => p.alive);
+export const present = (w: World, placeId: string) => w.people.filter((p) => p.alive && p.placeId === placeId);
+export const itemsOf = (w: World, personId: string) => w.items.filter((i) => i.ownerId === personId && i.qty > 0);
+/** Things in a place that this person can see: open ones, and those they hid themselves. */
+export const visibleItems = (w: World, p: Person) => w.items.filter((i) => i.placeId === p.placeId && i.qty > 0 && (!i.hiddenBy || i.hiddenBy === p.id));
+
+export function remember(p: Person, t: number, text: string, weight = 1) {
+  p.memories.push({ t, text, weight, turn: p.turn ?? 0 });
+  if (p.memories.length > 110) {
+    const recent = p.memories.slice(-50);
+    const older = p.memories.slice(0, -50).sort((a, b) => b.weight - a.weight || b.t - a.t).slice(0, 45).sort((a, b) => a.t - b.t);
+    p.memories = [...older, ...recent];
+  }
+}
+
+export function relate(w: World, from: Person, to: Person, delta: number, note: string): WorldEvent | null {
+  const r = (from.relations[to.id] ??= { value: 0, note: '' });
+  const before = r.value;
+  r.value = clamp(r.value + clamp(delta, -40, 40), -100, 100);
+  if (note) r.note = note;
+  if (Math.abs(delta) < 12) return null;
+  return { t: w.t, kind: 'relation', placeId: from.placeId, actorId: from.id, targetId: to.id, text: note, delta: r.value - before, weight: Math.abs(delta) >= 20 ? 2 : 1 };
+}
+
+export function hurt(w: World, p: Person, points: number, cause: string): WorldEvent[] {
+  if (!p.alive || points <= 0) return [];
+  p.health = clamp(p.health - points, w.rules.death ? 0 : 5, 100);
+  if (p.health > 0) return [];
+  p.alive = false; p.sleeping = false; p.diedAt = w.t; p.cause = cause; p.doing = texts(w.language).doing.dead; p.nextAt = Number.MAX_SAFE_INTEGER;
+  for (const i of itemsOf(w, p.id)) { i.ownerId = null; i.placeId = p.placeId; }
+  const where = place(w, p.placeId)?.name ?? '';
+  for (const o of present(w, p.placeId)) if (!o.sleeping) { remember(o, w.t, texts(w.language).memory.died(p.name, cause), 5); o.needs.stress = clamp(o.needs.stress + 35, 0, 100); }
+  return [{ t: w.t, kind: 'death', placeId: p.placeId, actorId: p.id, targetId: null, text: texts(w.language).event.dies(p.name, cause, where), weight: 3 }];
+}
+
+/** Let time pass for bodies. Rates are per hour. */
+/** Everybody tires and hungers at their own rate, so a room does not fall asleep in the same minute. */
+const pace = (p: Person, salt: number) => 0.85 + (([...p.id].reduce((a, c) => a * 31 + c.charCodeAt(0), salt) % 7) * 0.05);
+
+export function advance(w: World, to: number): WorldEvent[] {
+  const hours = Math.max(0, to - w.t) / 60;
+  const out: WorldEvent[] = [];
+  w.t = Math.max(w.t, to);
+  if (!hours) return out;
+  for (const p of living(w)) {
+    const n = p.needs, f = w.rules.hungerFactor;
+    n.fatigue = clamp(n.fatigue + (p.sleeping ? -12 : 5 * pace(p, 1)) * hours, 0, 100);
+    n.stress = clamp(n.stress - (p.sleeping ? 4 : 1.5) * hours, 0, 100);
+    if (!w.rules.needs) { if (p.health < 100) p.health = clamp(p.health + 0.5 * hours, 0, 100); continue; }
+    n.hunger = clamp(n.hunger + (p.sleeping ? 1.6 : 3) * pace(p, 2) * f * hours, 0, 100);
+    n.thirst = clamp(n.thirst + (p.sleeping ? 2.2 : 4.5) * pace(p, 3) * f * hours, 0, 100);
+    const loss = (n.hunger >= 100 ? 0.7 : 0) + (n.thirst >= 100 ? 2.2 : 0);
+    if (loss) out.push(...hurt(w, p, loss * hours, n.thirst >= 100 ? texts(w.language).cause.thirst : texts(w.language).cause.hunger));
+    else if (n.hunger < 70 && n.thirst < 70) p.health = clamp(p.health + 0.6 * hours, 0, 100);
+  }
+  return out;
+}
+
+export function useUp(w: World, item: Item, n = 1) {
+  item.qty -= n;
+  if (item.qty <= 0) w.items = w.items.filter((i) => i !== item);
+}
+
+/** Move n pieces of an item somewhere else and merge them with equal ones there. */
+export function transfer(w: World, item: Item, n: number, to: { ownerId?: string; placeId?: string; hiddenBy?: string }) {
+  const qty = clamp(Math.floor(n), 1, item.qty);
+  const dest = { ownerId: to.ownerId ?? null, placeId: to.placeId ?? null, hiddenBy: to.hiddenBy ?? null };
+  const same = w.items.find((i) => i !== item && i.name === item.name && i.kind === item.kind && i.ownerId === dest.ownerId && i.placeId === dest.placeId && i.hiddenBy === dest.hiddenBy);
+  if (same) same.qty += qty;
+  else w.items.push({ id: newId(w, 'i'), name: item.name, kind: item.kind, qty, ...dest });
+  useUp(w, item, qty);
+  return qty;
+}
+
+/** Connect two places in both directions. */
+export function connect(w: World, a: string, b: string) {
+  const pa = place(w, a), pb = place(w, b);
+  if (!pa || !pb || a === b) return;
+  if (!pa.exits.includes(b)) pa.exits.push(b);
+  if (!pb.exits.includes(a)) pb.exits.push(a);
+}
+export function disconnect(w: World, a: string, b: string) {
+  const pa = place(w, a), pb = place(w, b);
+  if (pa) pa.exits = pa.exits.filter((e) => e !== b);
+  if (pb) pb.exits = pb.exits.filter((e) => e !== a);
+}

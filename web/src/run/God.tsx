@@ -1,0 +1,42 @@
+import { CloudLightning, PackagePlus, Send, SlidersHorizontal, UserPlus } from 'lucide-react';
+import { useState } from 'react';
+import type { Intervention } from '../../../server/src/god.ts';
+import { PACES, type World } from '../../../server/src/world.ts';
+import { useT } from '../i18n/index.tsx';
+import { Segments } from '../ui/ui.tsx';
+import { GiveItem } from './PersonPanel.tsx';
+
+type Act = (a: Intervention, done?: string) => Promise<boolean>;
+type Tab = 'event' | 'item' | 'person' | 'rules';
+
+export function RulesForm({ rules, onChange }: { rules: World['rules']; onChange: (r: Partial<World['rules']>) => void }) {
+  const t = useT().rules;
+  return <div className="rules">
+    <div><span>{t.pace}</span><Segments label={t.pace} value={rules.pace} options={PACES.map((p) => [p, t.paces[p]])} onChange={(pace) => onChange({ pace })} /><small>{t.paceHelp[rules.pace]}</small></div>
+    <div><span>{t.director}</span><Segments label={t.director} value={rules.director} options={([0, 1, 2] as const).map((n) => [n, t.directors[n]!])} onChange={(director) => onChange({ director })} /><small>{t.directorHelp}</small></div>
+    <label className="check"><input type="checkbox" checked={rules.needs} onChange={(e) => onChange({ needs: e.target.checked })} />{t.needs}</label>
+    <label className="check"><input type="checkbox" checked={rules.death} onChange={(e) => onChange({ death: e.target.checked })} />{t.death}</label>
+  </div>;
+}
+
+export function God({ w, act }: { w: World; act: Act }) {
+  const ui = useT(), t = ui.god, [tab, setTab] = useState<Tab | null>(null), [text, setText] = useState(''), [busy, setBusy] = useState(false), [where, setWhere] = useState(w.places[0]!.id);
+  const [n, setN] = useState({ name: '', age: 35, role: '', character: '', goal: '', secret: '' });
+  const place = w.places.some((p) => p.id === where) ? where : w.places[0]!.id;
+  const Places = <select className="field small" aria-label={ui.editor.place} value={place} onChange={(e) => setWhere(e.target.value)}>{w.places.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>;
+  const toggle = (x: Tab) => setTab(tab === x ? null : x);
+  return <div className="god-dock">
+    {tab === 'item' && <div className="god-more"><h3>{t.itemTitle}</h3>{Places}<GiveItem label={t.put} onGive={(name, kind, qty) => act({ type: 'item', name, kind, qty, placeId: place }, t.putDone(name))} /></div>}
+    {tab === 'person' && <form className="god-more newcomer" onSubmit={async (e) => { e.preventDefault(); if (await act({ type: 'arrive', ...n, placeId: place }, t.arrived(n.name))) { setN({ name: '', age: 35, role: '', character: '', goal: '', secret: '' }); setTab(null); } }}><h3>{t.personTitle}</h3>
+      <div className="row"><input required className="field small grow" placeholder={ui.editor.name} aria-label={ui.editor.name} maxLength={24} value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} /><input required className="field small num" type="number" min={18} max={110} aria-label={ui.editor.age} value={n.age} onChange={(e) => setN({ ...n, age: Number(e.target.value) })} />{Places}</div>
+      <input required className="field small" placeholder={t.role} aria-label={ui.editor.role} maxLength={80} value={n.role} onChange={(e) => setN({ ...n, role: e.target.value })} /><input required className="field small" placeholder={t.character} aria-label={ui.editor.character} maxLength={400} value={n.character} onChange={(e) => setN({ ...n, character: e.target.value })} />
+      <input required className="field small" placeholder={t.goal} aria-label={ui.editor.goal} maxLength={300} value={n.goal} onChange={(e) => setN({ ...n, goal: e.target.value })} /><div className="row"><input className="field small grow" placeholder={ui.editor.secret} aria-label={ui.editor.secret} maxLength={300} value={n.secret} onChange={(e) => setN({ ...n, secret: e.target.value })} /><button type="submit" className="btn small">{t.letIn}</button></div></form>}
+    {tab === 'rules' && <div className="god-more"><h3>{ui.rules.title}</h3><RulesForm rules={w.rules} onChange={(r) => void act({ type: 'rules', ...r })} /></div>}
+    <form className="god-bar" onSubmit={async (e) => { e.preventDefault(); if (!text.trim() || busy) return; setBusy(true); if (await act({ type: 'event', text: text.trim() })) setText(''); setBusy(false); }}>
+      <CloudLightning size={18} aria-hidden /><input placeholder={t.placeholder} aria-label={t.label} maxLength={600} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
+      <button type="submit" className="btn primary small" aria-label={t.send} disabled={!text.trim() || busy}><Send size={16} className="only-small" /><span>{busy ? t.sending : t.send}</span></button>
+      <button type="button" className="btn quiet icon" aria-pressed={tab === 'item'} title={t.addItem} aria-label={t.addItem} onClick={() => toggle('item')}><PackagePlus size={18} /></button>
+      <button type="button" className="btn quiet icon" aria-pressed={tab === 'person'} title={t.addPerson} aria-label={t.addPerson} onClick={() => toggle('person')}><UserPlus size={18} /></button>
+      <button type="button" className="btn quiet icon" aria-pressed={tab === 'rules'} title={t.rules} aria-label={t.rules} onClick={() => toggle('rules')}><SlidersHorizontal size={18} /></button>
+    </form></div>;
+}

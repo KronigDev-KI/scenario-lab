@@ -1,0 +1,90 @@
+# Scenario Lab
+
+Describe a situation in one sentence. The lab designs a world for it, fills it with people who have goals and secrets, and lets them live on their own. You watch, jump to any moment, and step in whenever you like.
+
+![A world at night: the 3D stage, the log and the timeline](docs/screenshot.png)
+
+The app runs on your computer and opens in the browser. The language model runs somewhere else and only needs an OpenAI-compatible address (`llama-server`).
+
+## Start
+
+You need Node 24 or newer.
+
+```
+npm install
+copy .env.example .env      # then fill in LLM_URL
+npm start                   # http://localhost:7300
+```
+
+The first visit asks you to choose a password. After that the app opens only with it.
+
+| Command | What it does |
+|---|---|
+| `npm start` | Builds the interface and starts the server |
+| `npm run server` / `npm run web` | Server and interface separately, for development |
+| `npm run check` | Checks the types |
+| `npm test` | Runs the tests |
+| `npm run password` | Forgets the password, so the next visit sets a new one. Worlds stay |
+
+## What you can do
+
+- **Live or time-lapse.** The pace decides how much world time passes per decision. *Run until …* stops at a chosen moment.
+- **Jump anywhere.** Drag the timeline. The stage, the people and the log show that exact moment.
+- **Branch.** Step back, branch off and try something else. The original stays as it is.
+- **Step in.** Trigger events, whisper thoughts, add or remove things and people, change relations, needs and rules.
+- **Read.** Every thought, word and act is in the log. Every few hours of world time a chapter sums up what happened.
+
+The stage shows what the texts say: places lie the way they are connected, two steel doors in a description are two steel doors in the wall, and an island has a sea around it. The whole interface takes on the light of the hour in the world.
+
+Everybody in a world is an adult. The server enforces this for every person.
+
+## Login
+
+There is one password and no user names. It can only be set on the computer that runs the server. `data/auth.json` holds a salted hash, never the password itself. A login lasts 30 days on a device. The key icon at the top logs out or changes the password, which logs out every other device. After five wrong guesses each further one has to wait, up to a minute.
+
+The server listens on this computer only. If you open it to your network with `HOST=0.0.0.0`, put a proxy with HTTPS in front, because the password would otherwise travel in the clear.
+
+## Languages
+
+The interface and the worlds each come in German and English, chosen separately. The language of a world is set in its draft and cannot change once it lives.
+
+| Where | What |
+|---|---|
+| `web/src/i18n` | Texts of the interface |
+| `server/src/i18n` | Prompts, events and memories of a world |
+
+To add a language, copy `en.ts` in both folders, translate it, and add it to the two `index` files. The type check and a test report every missing text.
+
+## The model
+
+The model is asked with JSON schemas that only allow moves that are possible right now, so it needs a server that supports `response_format: json_schema`. These `llama-server` flags worked well for ten people:
+
+```
+-np 14 --kv-unified -c 98304 -cms 0 -ctxcp 6 --no-cache-idle-slots -cram 0 -fa on --jinja --metrics --slots
+```
+
+Every person keeps a slot on the server, so only their newest memories have to be read. Run one world at a time: two worlds push each other out of the cache.
+
+Measured on one machine with 128 GB of shared memory, eight people deciding in the same scene:
+
+| Model | Per decision, first / later rounds | Tokens/s | Writing |
+|---|---|---|---|
+| Qwen4 35B A3B Heretic v3, Q4_K_XL | 2.8 to 3.4 s / 1.6 to 3.2 s | 49 to 69 | Lively, best characters. German has an odd word now and then |
+| Gemma 4 26B A4B Heretic, Q5_K_M | 3.0 to 5.2 s / 1.9 to 3.2 s | 37 to 63 | Clean, but flat and short |
+| Hy4.1 flash Abliterated, IQ2_CH | 16 to 27 s / 7.7 s | 7 to 15 | Most natural German, too slow for a crowd |
+
+`node server/tools/bench.ts <run id>` repeats this with any world. Pause the world first.
+
+Hy4.1 needs `llama-server` build b12808 with `-lm mmap -lzm on`. Newer builds reject the file, and without these flags its 63 GB of embeddings are copied into memory.
+
+With Podkiln, put several pods into one app and select the active one there. The address stays the same, so the lab needs no change.
+
+If somebody stops the model while a world is running, the world pauses. It does not wake the model again until you press *Bring to life*.
+
+## Data
+
+Worlds are kept in `data/`, an embedded Postgres. Delete the folder to start fresh, which also removes the password. How it all works: [docs/design.md](docs/design.md).
+
+## Changes and license
+
+What changed in each version is in the [changelog](CHANGELOG.md). The code is under the [MIT license](LICENSE).

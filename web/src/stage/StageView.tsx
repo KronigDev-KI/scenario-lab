@@ -1,0 +1,72 @@
+import { useEffect, useRef, useState } from 'react';
+import type { StoredEvent } from '../../../server/src/db.ts';
+import type { World } from '../../../server/src/world.ts';
+import { personColor } from '../colors.ts';
+import { useT } from '../i18n/index.tsx';
+import { Stage } from './Stage.ts';
+
+type Bubble = { id: number; actor: string; text: string; kind: string; until: number };
+type Props = { world: World; events?: StoredEvent[]; selected?: string | null; onSelect?: (id: string | null) => void; thinking?: string[]; interactive?: boolean; labels?: boolean; inset?: number; top?: number };
+
+export function StageView({ world, events = [], selected = null, onSelect, thinking = [], interactive = true, labels = true, inset = 24, top = 20 }: Props) {
+  const t = useT();
+  const host = useRef<HTMLDivElement>(null), stage = useRef<Stage | null>(null), tags = useRef(new Map<string, HTMLElement>());
+  const [bubbles, setBubbles] = useState<Bubble[]>([]), [failed, setFailed] = useState(false);
+  const last = useRef<number | null>(null), select = useRef(onSelect);
+  select.current = onSelect;
+
+  useEffect(() => {
+    let s: Stage;
+    try {
+      s = new Stage(host.current!, (people, places) => {
+        // Names that would cover each other move up one line.
+        const taken: { x: number; y: number; w: number }[] = [];
+        for (const a of people.sort((p, q) => q.y - p.y)) { const w = (tags.current.get(a.id)?.lastElementChild as HTMLElement | null)?.textContent!.length! * 7 + 20 || 60; for (let hit; (hit = taken.find((o) => Math.abs(o.x - a.x) < (o.w + w) / 2 && Math.abs(o.y - a.y) < 20));) a.y = hit.y - 20.5; taken.push({ x: a.x, y: a.y, w }); }
+        // The name of a place moves down a little if it has to. Further away it would name the wrong place, so it hides.
+        for (const a of places) {
+          const small = innerWidth <= 560, w = (tags.current.get(a.id)?.textContent?.length ?? 8) * (small ? 6.4 : 7.8), y = a.y, covered = () => taken.some((o) => Math.abs(o.x - a.x) < (o.w + w) / 2 && a.y + 20 > o.y - 22 && a.y < o.y);
+          for (let n = 0; n < 5 && covered(); n++) a.y += small ? 5 : 9;
+          if (covered()) { a.y = y; a.visible = false; } else if (a.visible) taken.push({ x: a.x, y: a.y + 21, w });
+        }
+        for (const a of [...people, ...places]) { const el = tags.current.get(a.id); if (el) { el.style.transform = `translate(${a.x.toFixed(1)}px, ${a.y.toFixed(1)}px)`; el.style.visibility = a.visible ? 'visible' : 'hidden'; } }
+      }, interactive);
+    } catch { setFailed(true); return; }
+    s.inset = inset; s.top = top;
+    s.selected = selected;
+    s.onPick = (id) => select.current?.(id);
+    stage.current = s;
+    return () => { s.destroy(); stage.current = null; };
+  }, [interactive, inset, top]);
+
+  useEffect(() => { stage.current?.update(world); }, [world, interactive, inset, top]);
+  useEffect(() => { if (stage.current) { stage.current.selected = selected; if (selected) stage.current.lookAt(selected); } }, [selected]);
+
+  // Only what is new gets a bubble. After a jump the stage starts quiet.
+  useEffect(() => {
+    const newest = events.at(-1)?.id ?? 0, before = last.current;
+    last.current = newest;
+    if (before === null || newest <= before) { if (before !== null && newest < before) setBubbles([]); return; }
+    const fresh = events.filter((e) => e.id > before);
+    if (fresh.length > 60) return;
+    const now = Date.now();
+    for (const e of fresh) if ((e.kind === 'speech' || e.kind === 'fight') && e.actorId) stage.current?.approach(e.actorId, e.targetId);
+    const say = fresh.filter((e) => (e.kind === 'speech' || e.kind === 'fight') && e.actorId).map((e) => ({ id: e.id, actor: e.actorId!, text: e.text, kind: e.quiet ? 'quiet' : e.kind, until: now + 2600 + Math.min(6000, e.text.length * 45) }));
+    if (say.length) setBubbles((b) => [...b.filter((x) => x.until > now && !say.some((y) => y.actor === x.actor)), ...say.filter((x, i) => !say.slice(i + 1).some((y) => y.actor === x.actor))].slice(-4));
+  }, [events]);
+  useEffect(() => { if (!bubbles.length) return; const t = setTimeout(() => setBubbles((b) => b.filter((x) => x.until > Date.now())), Math.max(50, Math.min(...bubbles.map((b) => b.until)) - Date.now())); return () => clearTimeout(t); }, [bubbles]);
+
+  const tag = (id: string) => (el: HTMLElement | null) => { if (el) tags.current.set(id, el); else tags.current.delete(id); };
+  return (
+    <div className="stage" ref={host}>
+      {failed && <p className="stage-off">{t.stage.noWebgl}</p>}
+      {labels && !failed && <div className="tags">
+        {world.places.map((p) => <span key={p.id} ref={tag(p.id)} className="tag"><i className="place-name">{p.name}</i></span>)}
+        {world.people.map((p) => { const b = bubbles.find((x) => x.actor === p.id); return (
+          <span key={p.id} ref={tag(p.id)} className="tag" style={{ '--c': personColor(p.color), zIndex: b ? 5 : p.id === selected ? 4 : 2 } as React.CSSProperties}>
+            {b && <q key={b.id} className={`bubble ${b.kind}`}>{b.kind === 'fight' ? t.stage.attacks : b.text.length > 150 ? `${b.text.slice(0, 147)} …` : b.text}</q>}
+            <button type="button" tabIndex={interactive ? 0 : -1} className={`name${p.alive ? '' : ' dead'}${p.id === selected ? ' on' : ''}${thinking.includes(p.id) ? ' thinking' : ''}`} onClick={() => onSelect?.(p.id === selected ? null : p.id)}>{p.name}</button>
+          </span>); })}
+      </div>}
+    </div>
+  );
+}
