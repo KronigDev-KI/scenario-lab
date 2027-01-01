@@ -4,7 +4,7 @@ import { build } from '../src/build.ts';
 import { diff } from '../src/delta.ts';
 import { Store } from '../src/db.ts';
 import { furnish, gates, layout, sensible, settingOf, touching } from '../src/map.ts';
-import { applyEffects } from '../src/mind.ts';
+import { addPlace } from '../src/mind.ts';
 import type { World } from '../src/world.ts';
 import { draft } from './fixture.ts';
 
@@ -20,6 +20,8 @@ test('what a description names stands in the place', () => {
   assert.ok(count(jungle, 'tree') >= 3);
   const wreck = furnish([], 'Ein Stück des Flugzeugrumpfs ragt aus dem Sand.', false);
   assert.equal(count(wreck, 'wreck'), 1);
+  assert.deepEqual(sensible(furnish([], 'Eine große Wanne steht unter dem Fenster.', true), 'Badezimmer').sort(), ['bathtub', 'sink', 'toilet', 'window']);
+  assert.deepEqual(furnish([], 'Ein schmaler Schrank mit Türen steht an der Wand.', true), ['wardrobe']); assert.ok(furnish([], 'Ein Schrank steht neben zwei Türen.', true).includes('door'));
   assert.ok(furnish([], 'bäume felsen gräber büsche schilf palmen', false).length <= 14);
   assert.equal(furnish([], 'Der Blick geht auf einen Wald.', true).includes('tree'), false, 'no forest inside a house');
 });
@@ -66,7 +68,7 @@ test('rooms that are connected share a wall, and nothing overlaps', () => {
   for (const n of ['Küche', 'Bad', 'Salon']) { assert.ok(touching(by('Flur'), by(n)), n); const [a, b] = gates(by('Flur'), by(n)); assert.deepEqual(a, b, 'one door for both'); }
   assert.ok(!touching(by('Garten'), by('Flur')) && !touching(by('Garten'), by('See')));
   const before = w.places.map((p) => [p.x, p.y]);
-  applyEffects(w, [{ kind: 'place_new', name: 'Keller', description: 'Ein Raum mit zwei Regalen.', ground: 'stone', indoor: true, from: 'Küche' }], by('Küche').id, null);
+  addPlace(w, { name: 'Keller', description: 'Ein Raum mit zwei Regalen.', ground: 'stone', indoor: true }, [by('Küche')]);
   assert.deepEqual(w.places.slice(0, -1).map((p) => [p.x, p.y]), before, 'a new place moves no old one');
   assert.ok(!overlap(w)); assert.equal(count(by('Keller').props, 'shelf'), 2);
 });

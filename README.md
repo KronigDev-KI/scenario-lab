@@ -31,7 +31,8 @@ The first visit asks you to choose a password. After that the app opens only wit
 - **Live or time-lapse.** The pace decides how much world time passes per decision. *Run until …* stops at a chosen moment.
 - **Jump anywhere.** Drag the timeline. The stage, the people and the log show that exact moment.
 - **Branch.** Step back, branch off and try something else. The original stays as it is.
-- **Step in.** Trigger events, whisper thoughts, add or remove things and people, change inhibitions, relations, needs and rules, free somebody or bring them back to life.
+- **Step in.** Trigger events, whisper thoughts, add or remove things and people, change inhibitions, relations, needs and rules, free somebody or bring them back to life. Everything you do is marked on the timeline.
+- **Add and lock rooms.** Describe a room in a sentence and choose what it is connected to, and whether it appears now or has always been there. Any room can be locked, with a key that somebody has, that lies or is hidden somewhere, or without one. This works in the draft too.
 - **Read.** Every thought, word and act is in the log. Every few hours of world time a chapter sums up what happened.
 - **Export.** The download button saves a whole world as one file, to analyse it or to make a film of it. What is in it: [docs/export.md](docs/export.md).
 - **Run several worlds at once.** They share one model, or a world gets [a model of its own](#several-worlds).
@@ -53,7 +54,7 @@ The server listens on this computer only. If you open it to your network with `H
 Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
 
 ```
-docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.3.0
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.4.0
 ```
 
 Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:

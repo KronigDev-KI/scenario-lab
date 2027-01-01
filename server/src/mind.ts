@@ -2,10 +2,12 @@
 import { canTalk, allMoves, legalMoves, menu, others, type Move, witness } from './actions.ts';
 import { aware, bodyLook, bodyName, burden, type Deed, deadAt, deeds, doTo, foul, hasBlade, helpless, holders, human, itemName, knockOut, letGo, liftable, lockedIn, nerve, type Part, rouse, sicken, smellAt, soothe, spoiled, stageOf, takePart, travel, visibleDead } from './body.ts';
 import { type Language, texts } from './i18n/index.ts';
+import { doorsOf, handy, hasKey, isKey, type KeySpot, opensBy, putKey, setDoor, ways } from './doors.ts';
+import { UserError } from './errors.ts';
 import { ask, prose, text, type Schema } from './llm.ts';
-import { type Gender, slots } from './cast.ts';
-import { building, buried, fit, furnish, HOUSEHOLD, sensible, SETTINGS, settle, type Setting } from './map.ts';
-import { GROUNDS, type Item, ITEM_KINDS, PROPS, type ItemKind, type Person, type Place, type Trap, type World, type WorldEvent, clamp, clockOf, connect, dayOf, disconnect, hurt, itemsOf, living, newId, person, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
+import { type Gender, slots, withNames } from './cast.ts';
+import { building, buried, fit, furnish, HOUSEHOLD, sensible, SETTINGS, settle, type Setting, type Side } from './map.ts';
+import { GROUNDS, type Item, FURNITURE, ITEM_KINDS, type ItemKind, type Person, type Place, type Trap, type World, type WorldEvent, clamp, clockOf, connect, dayOf, disconnect, hurt, itemsOf, living, newId, person, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
 
 const obj = (properties: Record<string, unknown>): Schema => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
 const list = (items: unknown, max: number, min = 0) => ({ type: 'array', items, maxItems: max, minItems: min });
@@ -27,9 +29,11 @@ export function bodyText(w: World, p: Person) {
 const when = (w: World, t: number) => texts(w.language).when(dayOf(w, t), clockOf(w, t));
 const things = (w: World, items: Item[], viewer: Person | null) => items.map((i) => `${i.qty}x ${itemName(w, i, viewer)}`).join(', ') || texts(w.language).nothing;
 const names = (w: World, ids: string[]) => ids.map((e) => place(w, e)?.name ?? '').filter(Boolean);
+/** The ways out of here, as this person sees them: a shut door shows, where its key is does not. */
+const exitsOf = (w: World, here: Place, p: Person | null) => here.exits.map((e) => place(w, e)).filter((o) => !!o).map((o) => (o.locked ? `${o.name} (${hasKey(w, p, o) ? texts(w.language).door.yours : texts(w.language).door.shut})` : o.name));
 
 /** Same for everybody in a run, so the server can reuse it from its cache. */
-const system = (w: World) => { const t = texts(w.language); return t.person({ moves: allMoves(t), premise: w.premise, tone: w.tone, needs: w.rules.needs, death: w.rules.death }); };
+const system = (w: World) => { const t = texts(w.language); return t.person({ moves: allMoves(t, w), premise: w.premise, tone: w.tone, needs: w.rules.needs, death: w.rules.death }); };
 
 /**
  * The prompt of one person, as several messages. The model server can only continue from the end of an earlier message,
@@ -48,10 +52,10 @@ export function situation(w: World, p: Person, mute = false): string[] {
   const gone = (o: Person) => known[o.id] !== true && (o.placeId !== p.placeId || !o.alive);
   return [t.identity({ ...p, old: old.map(line) }), ...log, t.now({
     views: w.people.filter((o) => o.id !== p.id && (p.relations[o.id] || (o.placeId === p.placeId && (o.alive || known[o.id] === true)))).map((o) => { const r = p.relations[o.id]; return { name: o.name, role: o.role, feeling: word(t.feelings, [-59, -24, 15, 45, 75], r?.value ?? 0), note: r?.note ?? '', dead: known[o.id] === true && !o.alive, missing: gone(o) && seen[o.id] !== undefined && w.t - seen[o.id]! >= 720 ? t.missing(when(w, seen[o.id]!)) : '' }; }),
-    limits: p.limits || t.limits, when: when(w, w.t), place: here.name, description: [here.description, ...here.facts].join(' '), exits: names(w, here.exits),
+    limits: p.limits || t.limits, when: when(w, w.t), place: here.name, description: [here.description, ...here.facts].join(' '), exits: exitsOf(w, here, p), beyond: w.places.filter((o) => o !== here && !here.exits.includes(o.id) && (o.since === undefined || p.memories.some((m) => m.text.includes(o.name)))).map((o) => o.name),
     near: near.map((o) => ({ name: o.name, doing: (o.out ?? 0) > w.t ? t.doing.out : o.sleeping ? t.doing.sleeping : o.doing || t.doing.standing, state: stateOf(w, o).filter((s) => s !== t.state.out) })),
     dead: visibleDead(w, p.placeId, p).map((x) => `${bodyName(w, x, p)} (${bodyLook(w, x)})`), smell: t.smell[smellAt(w, p.placeId)] ?? '',
-    hold: [...(p.bound ? [t.hold.bound] : []), ...(p.locked === p.placeId ? [t.hold.locked] : []), ...(load ? [t.hold.carries(load.alive ? load.name : bodyName(w, load, p), liftable(w, load, holders(w, load)))] : []), ...(held ? [t.hold.carried(held.name)] : [])],
+    hold: [...(p.bound ? [t.hold.bound] : []), ...(p.locked === p.placeId ? [t.hold.locked] : here.locked ? [hasKey(w, p, here) ? t.hold.roomYours : t.hold.roomShut] : []), ...(load ? [t.hold.carries(load.alive ? load.name : bodyName(w, load, p), liftable(w, load, holders(w, load)))] : []), ...(held ? [t.hold.carried(held.name)] : [])],
     seen: things(w, visibleItems(w, p), p), carried: things(w, itemsOf(w, p.id), p), body: bodyText(w, p), plan: p.plan,
     hush: mute ? 'mute' : near.length && !canTalk(w, p) ? 'quiet' : null, possible: menu(legalMoves(w, p, mute)),
   })];
@@ -63,13 +67,13 @@ export const decide = (w: World, p: Person, signal?: AbortSignal, mute = false) 
 /* ---------- consequences in the open world ---------- */
 
 export type Effect =
-  | { kind: 'item_new' | 'food_new'; name: string; qty: number; type: ItemKind } | { kind: 'item_gone' | 'broken' | 'takes'; name: string; qty: number } | { kind: 'gives'; name: string; qty: number; to: string } | { kind: 'puts'; name: string; qty: number; hidden: boolean }
+  | { kind: 'item_new' | 'food_new'; name: string; qty: number; type: ItemKind; /** Some small thing that is always there in such a place, pocketed in passing. */ found?: true } | { kind: 'item_gone' | 'broken' | 'takes'; name: string; qty: number } | { kind: 'gives'; name: string; qty: number; to: string } | { kind: 'puts'; name: string; qty: number; hidden: boolean; /** Left out, it is where the act happens. */ place?: string; /** Nobody knows where it lies. */ lost?: boolean }
   | { kind: 'cook'; name: string; how: 'cooked' | 'smoked' | 'dried' } | { kind: 'poison'; name: string; qty: number; deadly: boolean }
   | { kind: 'trap'; what: string; place: string; goes_off: 'after_minutes' | 'someone_enters' | 'item_taken'; minutes: number; item: string } | { kind: 'trap_gone'; what: string }
   | { kind: 'stress'; who: string; points: number }
   | { kind: 'fact_new' | 'fact_gone'; place: string; text: string }
   | { kind: 'path_open' | 'path_closed'; from: string; to: string }
-  | { kind: 'place_new'; name: string; description: string; ground: Place['ground']; indoor: boolean; from: string };
+  | { kind: 'door'; place: string; now: 'locked' | 'open' | 'broken' } | { kind: 'key'; opens: string; at: string; hidden: boolean };
 /** What an act newly does to a body. The words say so on purpose: given "hurt", the model names those who already were. */
 const HARMS = ['unharmed', 'treated', 'injured', 'tortured', 'assaulted', 'badly_injured', 'sickened', 'dying', 'killed'] as const;
 const GENTLE = ['unharmed', 'treated', 'injured'] as const;
@@ -83,6 +87,10 @@ export type Fate = { who: string; body: (typeof HARMS)[number]; state: (typeof S
 /** Something somebody does, or something prepared that goes off. */
 export type Act = { by: string | null; placeId: string; what: string; minutes: number; trap?: Trap; /** They have just said that they would hurt nobody. */ gentle?: boolean };
 export type Verdict = {
+  /** The place whose locked door gives way without a key, and what is left of the lock. */
+  opens_door?: string; door_after?: 'broken' | 'unlocked';
+  /** How somebody with the keys leaves the doors here. */
+  doors_after?: Record<string, 'locked' | 'open'>;
   force?: 'none' | 'fire' | 'explosion'; people?: Fate[]; bodies?: { who: string; done: Deed[]; takes?: { part: Part; qty: number }[] }[];
   result: string; outcome?: string; secret?: boolean; weight: number; endsIn: string; newPlace?: Found; effects: Effect[]; luck?: number;
   /** Who is dead once the text is told, as the model reads its own text. */
@@ -102,7 +110,7 @@ function fates(w: World, who: Person[], along: boolean, seen: boolean, actor: Pe
 
 const MEAL = new Set<ItemKind>(['food', 'drink']);
 /** `by` sees things under the names they know, and an event under their plain ones. */
-export function effects(w: World, items: Item[], by: Person | null, big: boolean): Schema {
+export function effects(w: World, items: Item[], by: Person | null, big: boolean, what = '', /** Where it goes wrong, a key may slip out of a pocket. Otherwise only an act about the key moves it. */ fails = false, /** Where they get to in the time they have. */ reach: string[] = []): Schema {
   const people = { enum: living(w).map((p) => p.name) }, places = { enum: w.places.map((p) => p.name) }, label = (i: Item) => itemName(w, i, by), set = (l: Item[]) => ({ enum: [...new Set(l.map(label))] });
   const facts = w.places.flatMap((p) => p.facts);
   // Food is an effect of its own, or in a hungry world every rope and every crate becomes something to eat.
@@ -110,20 +118,19 @@ export function effects(w: World, items: Item[], by: Person | null, big: boolean
   const kinds: Schema[] = [fresh('item_new', ITEM_KINDS.filter((k) => !MEAL.has(k))), fresh('food_new', [...MEAL]), obj({ kind: { const: 'fact_new' }, place: places, text: text(110, 5) })];
   if (living(w).length) kinds.push(obj({ kind: { const: 'stress' }, who: people, points: int(-40, 40) }));
   if (by) {
-    const own = items.filter((i) => i.ownerId === by.id), other = items.filter((i) => i.ownerId !== by.id), near = present(w, by.placeId).filter((o) => o !== by);
-    if (other.length) kinds.push(obj({ kind: { const: 'takes' }, name: set(other), qty: int(1, 20) }));
-    // What lies about can be put away or handed on as well, without taking it first.
-    const loose = items.filter((i) => i.ownerId === by.id || i.placeId);
-    if (loose.length) kinds.push(obj({ kind: { const: 'puts' }, name: set(loose), qty: int(1, 20), hidden: { type: 'boolean' } }));
+    const own = items.filter((i) => i.ownerId === by.id), near = present(w, by.placeId).filter((o) => o !== by);
+    // What lies about can be put away or handed on as well, without taking it first. Nobody parts with a key in an act that is not about it.
+    const loose = about(what, items.filter((i) => (i.ownerId === by.id || i.placeId) && (!i.opens || !what || isKey(what) || ALL.test(what))), label);
+    if (loose.length) kinds.push(obj({ kind: { const: 'puts' }, name: set(loose), qty: int(1, 20), ...(reach.length && { place: { enum: [place(w, by.placeId)!.name, ...reach] } }), hidden: { type: 'boolean' } }));
     if (loose.length && near.length) kinds.push(obj({ kind: { const: 'gives' }, name: set(loose), qty: int(1, 20), to: { enum: near.map((o) => o.name) } }));
   }
-  // Tools and weapons outlast their use. They only go if they break, and the word for it says so.
-  const lasting = items.filter((i) => i.kind === 'tool' || i.kind === 'weapon'), spent = items.filter((i) => big || !lasting.includes(i));
+  // Tools and weapons outlast their use. They only go if they break, and the word for it says so. What somebody only fetches is not used up, or the model notes down six bottles as gone, again and again.
+  const lasting = items.filter((i) => i.kind === 'tool' || i.kind === 'weapon'), free = items.filter((i) => big || (!lasting.includes(i) && (!i.opens || fails || isKey(what)))), only = !!by && GETS.test(what) && !MAKES.test(what), spent = by ? about(what, only ? free.filter((i) => (i.ownerId === by.id && speaks(what, label(i))) || (fails && i.opens)) : free, label) : free;
   if (spent.length) kinds.push(obj({ kind: { const: 'item_gone' }, name: set(spent), qty: int(1, 30) }));
   if (lasting.length && !big) kinds.push(obj({ kind: { const: 'broken' }, name: set(lasting), qty: { const: 1 } }));
   if (facts.length) kinds.push(obj({ kind: { const: 'fact_gone' }, place: places, text: { enum: [...new Set(facts)] } }));
   if (w.places.length > 1) kinds.push(obj({ kind: { const: 'path_open' }, from: places, to: places }), obj({ kind: { const: 'path_closed' }, from: places, to: places }));
-  if (big && w.places.length < 16) kinds.push(obj({ kind: { const: 'place_new' }, name: text(28, 3), description: text(160, 10), ground: { enum: GROUNDS }, indoor: { type: 'boolean' }, from: places }));
+  if (big) kinds.push(obj({ kind: { const: 'door' }, place: places, now: { enum: ['locked', 'open', 'broken'] } }), obj({ kind: { const: 'key' }, opens: places, at: { enum: [...living(w).map((p) => p.name), ...w.places.map((p) => p.name)] }, hidden: { type: 'boolean' } }));
   if (by) {
     const meals = items.filter((i) => i.kind === 'food' || i.kind === 'drink'), raw = items.filter((i) => i.part === 'flesh' && (i.state ?? 'raw') === 'raw'), here = place(w, by.placeId)!, traps = (w.traps ?? []).filter((x) => x.placeId === here.id);
     if (meals.length) kinds.push(obj({ kind: { const: 'poison' }, name: set(meals), qty: int(1, 30), deadly: { type: 'boolean' } }));
@@ -136,11 +143,16 @@ export function effects(w: World, items: Item[], by: Person | null, big: boolean
 /** What somebody leaves ready to go off later. It is a decision of its own: among the effects a running fuse was often only noted down as a trace, and never went off. */
 function left(w: World, items: Item[], by: Person): Schema {
   const here = place(w, by.placeId)!;
-  return { anyOf: [obj({ goes_off: { enum: ['never', ...(w.traps?.some((x) => x.placeId === here.id) ? ['as_before'] : [])] } }), obj({ goes_off: { enum: ['after_minutes', 'someone_enters', 'item_taken'] }, minutes: int(1, 2880), what: text(180, 10), place: { enum: [here.name, ...names(w, here.exits)] }, item: { enum: ['-', ...new Set(items.map((i) => itemName(w, i, by)))] } })] };
+  const rest = { what: text(180, 10), place: { enum: [here.name, ...ways(w, here, by).map((o) => o.name)] }, item: { enum: ['-', ...new Set(items.map((i) => itemName(w, i, by)))] } };
+  // Only a clock has minutes. With one form for all, a tripwire was given a time as well and went off by itself.
+  return { anyOf: [obj({ goes_off: { enum: ['never', ...(w.traps?.some((x) => x.placeId === here.id) ? ['as_before'] : [])] } }), obj({ goes_off: { enum: ['someone_enters', 'item_taken'] }, ...rest }), obj({ goes_off: { const: 'after_minutes' }, minutes: int(1, 2880), ...rest })] };
 }
 
 /** What lies openly in the places next to this person: near enough to fetch it on the way. */
-const nextDoor = (w: World, p: Person) => (p.bound || lockedIn(p) ? [] : w.items.filter((i) => i.qty > 0 && !i.hiddenBy && !!i.placeId && !!place(w, p.placeId)?.exits.includes(i.placeId)).slice(0, 14));
+const nextDoor = (w: World, p: Person) => {
+  const next = p.bound || lockedIn(p) ? [] : ways(w, place(w, p.placeId)!, p).map((o) => o.id);
+  return w.items.filter((i) => i.qty > 0 && !i.hiddenBy && !!i.placeId && next.includes(i.placeId)).slice(0, 14);
+};
 
 /** "water bottle" and "water bottles (6)" are the same thing. */
 const alike = (a: string, b: string) => { const x = a.toLowerCase(), y = b.toLowerCase(), n = Math.max(5, Math.min(x.length, y.length) - 2); return x.slice(0, n) === y.slice(0, n) || x.includes(y) || y.includes(x); };
@@ -150,6 +162,12 @@ const LIMBS = /schenkel|waden|rippen?(?!\p{L})|leber|niere|zunge|hirn|gedärm|in
 const CORPSE = /leiche|leichnam|eingeweide|gedärm|gewebe|(?<!\p{L})(?:corpse|dead body|entrails|guts|tissue)(?!\p{L})/iu;
 /** Whether a meal by this name can only be somebody who lies dead here. */
 const ofBody = (w: World, placeId: string, name: string) => { const dead = deadAt(w, placeId); return dead.length > 0 && (REMAINS.test(name) || LIMBS.test(name) || dead.some((x) => name.toLowerCase().includes(x.name.split(' ')[0]!.toLowerCase()))); };
+/** "The shackle springs off", "the lock hangs there, bent". */
+const LOCK = /schloss|bügel|riegel|(?<!\p{L})(?:locks?|shackle|bolt)(?!\p{L})/iu, BURST = /br[iea]ch|broch|entzwei|zerspr|zertrümm|gehebelt|spring|sprang|verbogen|break|broke|smash|snap|shatter|burst|bent|gives? way/iu;
+/** "She locks the door behind her", "he slides the bolt". */
+const SHUTS = /(?:schließt?|sperrt?)\s[^.,;]*(?<!\p{L})(?:ab|zu)(?!\p{L})|abgeschlossen|abzuschließen|verriegel|riegel|(?<!\p{L})(?:locks?|locked|bolts?|bolted)(?!\p{L})/iu;
+/** Cutting a body open is done with a blade and said so. Whoever turns it over and looks at its wounds does not open it. */
+const CUTS = /schneid|(?<=ge)schnitten|schlitz|säg|sezier|obduz|obduktion|zerleg|zerteil|zerstück|ausweid|ausnehm|(?<!\p{L})(?:er)?öffne?\p{L}* .*(?:leib|leiche|bauch|brust|körper|schädel)|(?<!(?:a|an|the|of|deep|small|long|two|three|some|with) )(?<!\p{L})cut(?:s|ting)? (?!on |wound|mark)|(?<!\p{L})(?:slic|slit|saw(?!\s+(?:him|her|that|the))|sawing|dissect|autops|carv|gut(?:s|ting)? |butcher|dismember|opens? .*(?:body|belly|chest|corpse|skull))/iu;
 /** A name that ran into its limit ends with its last whole word. */
 const whole = (name: string) => (name.length < 40 ? name : name.replace(/[\s,;(]+\S*$/u, ''));
 
@@ -178,13 +196,17 @@ export function applyEffects(w: World, effects: Effect[], placeId: string, by: P
     case 'item_gone': case 'broken': break;
     case 'takes': { const i = by && near(e.name); if (i && i.ownerId !== by.id) transfer(w, i, e.qty, { ownerId: by.id }); break; }
     case 'gives': { const i = by && near(e.name), o = present(w, placeId).find((x) => x.name === e.to); if (i && o) transfer(w, i, e.qty, { ownerId: o.id }); break; }
-    case 'puts': { const i = by && near(e.name); if (i) transfer(w, i, e.qty, { placeId, ...(e.hidden && { hiddenBy: by.id }) }); break; }
+    case 'puts': { const i = by && near(e.name); if (i) transfer(w, i, e.qty, { placeId: (e.place && at(e.place)?.id) || placeId, ...(e.hidden && { hiddenBy: e.lost ? 'world' : by.id }) }); break; }
     case 'item_new': case 'food_new': { // A person cannot conjure more of what already exists; only an event may bring supplies.
-      const meal = e.type === 'food' || e.type === 'drink';
-      if (by && ((!(meal && mixed.from) && w.items.some((x) => alike(x.name, e.name))) || (!mixed.from && ((REMAINS.test(e.name) && (deadAt(w, placeId).length || present(w, placeId).some((o) => o.health < 50))) || (meal && ofBody(w, placeId, e.name)))))) break;
+      const meal = e.type === 'food' || e.type === 'drink', twin = by && e.found ? w.items.find((x) => x.placeId === placeId && !x.hiddenBy && alike(x.name, e.name)) : undefined;
+      if (twin) { transfer(w, twin, 1, { ownerId: by!.id }); break; }
+      if (by && !e.found && ((!(meal && mixed.from) && w.items.some((x) => alike(x.name, e.name))) || (!mixed.from && ((REMAINS.test(e.name) && (deadAt(w, placeId).length || present(w, placeId).some((o) => o.health < 50))) || (meal && ofBody(w, placeId, e.name)))))) break;
+      // Nobody files a key that opens nothing. An event may bring one, and then it fits.
+      if (by && isKey(e.name) && w.places.some((o) => o.locked !== undefined)) break;
+      const opens = by ? undefined : opensBy(w, e.name);
       const qty = meal && mixed.from ? Math.min(e.qty, flesh) : e.qty; if (!qty) break;
       if (meal && mixed.from) flesh -= qty;
-      w.items.push({ id: newId(w, 'i'), name: meal && mixed.from && (LIMBS.test(e.name) || w.people.some((x) => !x.alive && e.name.toLowerCase().includes(x.name.split(' ')[0]!.toLowerCase()))) ? t.items.flesh.cooked : whole(e.name), kind: e.type, qty, placeId: by ? null : placeId, ownerId: by?.id ?? null, hiddenBy: null, ...(meal ? mixed : {}), ...(e.type === 'drink' && !mixed.taint && foul(w, placeId) && { taint: { harm: 30, by: null, knows: [] } }) });
+      w.items.push({ id: newId(w, 'i'), name: meal && mixed.from && (LIMBS.test(e.name) || w.people.some((x) => !x.alive && e.name.toLowerCase().includes(x.name.split(' ')[0]!.toLowerCase()))) ? t.items.flesh.cooked : whole(e.name), kind: e.type, qty, placeId: by ? null : placeId, ownerId: by?.id ?? null, hiddenBy: null, ...(opens && { opens }), ...(meal ? mixed : {}), ...(e.type === 'drink' && !mixed.taint && foul(w, placeId) && { taint: { harm: 30, by: null, knows: [] } }) });
       break;
     }
     case 'cook': { const i = near(e.name); if (i?.part === 'flesh') { if (spoiled(i)) i.age = 1e6; i.state = e.how; if (Object.values(t.items.flesh).includes(i.name)) i.name = t.items.flesh[e.how]; } break; }
@@ -212,35 +234,60 @@ export function applyEffects(w: World, effects: Effect[], placeId: string, by: P
     // A trace belongs to the place. What lies there dead can be carried off, and its state is known from the body itself.
     case 'fact_new': { const o = at(e.place); if (o && !CORPSE.test(e.text) && !w.people.some((x) => !x.alive && (named(x.name).test(e.text) || e.text.includes(`${x.name}s `))) && !o.facts.includes(e.text)) o.facts = [...o.facts, e.text].slice(-6); break; }
     case 'fact_gone': { const o = at(e.place); if (o) o.facts = o.facts.filter((f) => f !== e.text); break; }
-    case 'path_open': case 'path_closed': { const a = at(e.from), b = at(e.to); if (a && b) (e.kind === 'path_open' ? connect : disconnect)(w, a.id, b.id); break; }
-    case 'place_new': {
-      if (at(e.name)) break;
-      const from = at(e.from), known = [...w.places];
-      const n: Place = { id: newId(w, 'o'), name: e.name, description: e.description, indoor: e.indoor, ground: e.ground, x: 0, y: 0, w: 5, h: 4, props: furnish([], e.description, e.indoor), exits: [], facts: [], talk: 0, quietUntil: 0 };
-      w.places.push(n); if (from) connect(w, from.id, n.id);
-      fit(n, w.places); settle(n, known);
+    case 'path_open': case 'path_closed': {
+      const a = at(e.from), b = at(e.to); if (!a || !b) break;
+      // A hole in the wall is a way in, however well the door is locked. Calling the locked door itself a way opens nothing.
+      if (e.kind === 'path_open' && (!by || !a.exits.includes(b.id))) for (const o of [a, b]) if (o.locked) setDoor(w, o, 'open');
+      (e.kind === 'path_open' ? connect : disconnect)(w, a.id, b.id); break;
     }
+    case 'door': { const o = at(e.place); if (o) setDoor(w, o, e.now); break; }
+    case 'key': { const o = at(e.opens), p = living(w).find((x) => x.name === e.at), lies = at(e.at); if (o && (p || lies)) putKey(w, o, p ? { person: p.id } : { place: lies!.id, hidden: e.hidden }); break; }
   }
   return out;
 }
 
-/** Every place one can walk to from here, the nearest first. */
-export function within(w: World, from: Place, steps = Infinity): Place[] {
+/** The most places a world has. */
+export const MOST_PLACES = 16;
+export type Site = { name: string; description: string; indoor: boolean; ground: Place['ground']; size?: number | undefined; props?: string[] };
+const OUTDOORS = new Set<string>(['grass', 'sand', 'earth', 'water', 'snow']);
+/** Rooms with a floor of earth. */
+const UNDERGROUND = /keller|höhle|stollen|schacht|tunnel|bunker|cellar|cave|dugout/i;
+/** The model likes to call a beach a room. What the text shows has to be in the picture, and a wardrobe does not belong on a beach. */
+function plausible<T extends Site>(o: T, setting?: Setting, set?: Partial<Site>): T & { props: string[] } {
+  let { indoor, ground } = o;
+  if (set?.indoor !== undefined || UNDERGROUND.test(o.name)) { /* It stays what it is. */ } else if (building(o.name)) { indoor = true; if (OUTDOORS.has(ground) && !set?.ground) ground = 'wood'; } else if (OUTDOORS.has(ground)) indoor = false;
+  return { ...o, indoor, ground, props: furnish(sensible(o.props ?? [], o.name, indoor), o.description, indoor).filter((x) => (indoor || !HOUSEHOLD.has(x)) && (x !== 'palm' || setting === 'sea' || setting === 'desert')) };
+}
+/** Adds a place to a living world. It finds a free spot next to the places it is connected to, and no other place moves. `there`: whether it lies on the side that was asked for. */
+export function addPlace(w: World, s: Site, next: Place[], side?: Side, set?: Partial<Site>): { place: Place; there: boolean } {
+  const known = [...w.places], { name, description, indoor, ground, props } = plausible({ ...s, ...set }, w.setting, set), size = set?.size ?? s.size;
+  let free = name; for (let n = 2; known.some((o) => o.name.toLowerCase() === free.toLowerCase()); n++) free = `${name} ${n}`;
+  const o: Place = { id: newId(w, 'o'), name: free, description, indoor, ground, x: 0, y: 0, w: 5, h: 4, props, exits: [], facts: [], talk: 0, quietUntil: 0, since: w.t };
+  w.places.push(o); for (const x of next) connect(w, x.id, o.id);
+  fit(o, w.places, size); return { place: o, there: settle(o, known, side) };
+}
+
+/** How many rooms somebody gets through in the course of an act. */
+const stepsIn = (minutes: number) => 1 + Math.min(3, Math.floor(minutes / 5));
+/** Every place one can walk to from here, the nearest first. Locked doors are in the way, unless this person has the key or they are `forced`. */
+export function within(w: World, from: Place, steps = Infinity, p: Person | null = null, forced: Place[] = []): Place[] {
   const out = [from]; let edge = [from];
-  for (let i = 0; i < steps && edge.length; i++) { edge = [...new Set(edge.flatMap((o) => o.exits))].map((id) => place(w, id)!).filter((o) => o && !out.includes(o)); out.push(...edge); }
+  for (let i = 0; i < steps && edge.length; i++) { edge = [...new Set(edge.flatMap((o) => ways(w, o, p, forced)))].filter((o) => !out.includes(o)); out.push(...edge); }
   return out.slice(1);
 }
 
-type Found = Omit<Extract<Effect, { kind: 'place_new' }>, 'kind' | 'from'>;
-/** Where a free action left somebody. A place nobody knew is added, and everybody else can follow. Whoever they carry comes along. */
-export function arrive(w: World, p: Person, name: string, found?: Found): WorldEvent[] {
+type Found = Pick<Site, 'name' | 'description' | 'indoor' | 'ground'>;
+/** Where a free action left somebody. A place nobody knew is added, and everybody else can follow. Whoever they carry comes along. `behind`: doors they have just locked, which stay locked behind them. */
+export function arrive(w: World, p: Person, name: string, found?: Found, behind: Place[] = []): WorldEvent[] {
   const t = texts(w.language), here = place(w, p.placeId) as Place;
   // Whoever is held back gets nowhere, whatever they set out to do.
   if (p.bound || lockedIn(p)) return [];
-  if (found) applyEffects(w, [{ kind: 'place_new', from: here.name, ...found }], here.id, p);
-  const to = w.places.find((o) => o.name === (found?.name ?? name));
-  if (!p.alive || !to || to === here) return [];
-  if (!within(w, here).includes(to)) connect(w, here.id, to.id);
+  const shut = !!here.locked && !hasKey(w, p, here);
+  const to = w.places.find((o) => o.name === (found?.name ?? name)) ?? (found && !shut && w.places.length < MOST_PLACES ? addPlace(w, found, [here]).place : undefined);
+  if (!p.alive || !to || to === here || shut) return [];
+  // A locked door on the way stays shut, whatever the text says. Only where there is no way at all does a new one open.
+  if (!within(w, here, Infinity, p).includes(to)) { if (within(w, here, Infinity, p, w.places).includes(to)) return []; connect(w, here.id, to.id); }
+  for (const o of [here, to]) if (o.locked && !behind.includes(o)) setDoor(w, o, 'open');
   const load = burden(w, p); if (load && !liftable(w, load, holders(w, load))) letGo(w, p);
   witness(w, p, t.memory.left(p.name, to.name), 2);
   travel(w, p, to); p.doing = t.doing.arriving(to.name);
@@ -316,26 +363,66 @@ function speaks(story: string, name: string) {
   const words = (x: string) => x.toLowerCase().split(/[^\p{L}]+/u).filter((y) => y.length > 2), said = words(story);
   return words(name).some((x) => said.some((y) => y.startsWith(x.slice(0, Math.max(4, x.length - 2))) || (y.length > 3 && (x.startsWith(y) || x.endsWith(y)))));
 }
+/** The things an act is about, if it names them. A list with everything on it tempts the model to take whatever stands first. */
+function about(what: string, l: Item[], name: (i: Item) => string): Item[] { const said = ALL.test(what) ? [] : l.filter((i) => speaks(what, name(i))); return said.length ? said : l; }
+/** Acts that are after something, acts that leave something behind, and acts that go for a lock. */
+const GETS = /(?<!\p{L})(?:mit|weg|ab|ein|auf|heraus|raus|zusammen)?(?:ge)?(?:nehm|nimm|nahm|hol|steck|such|durchsuch|durchwühl|pack|klau|stehl|stiehl|entwend|überfall|greif|schnapp|besorg|sammel|sammle|hebe?(?!l)|take|grab|fetch|pocket|search|look for|steal|rob|snatch|seize|get|gather|collect|pick up|find)/iu;
+/** "Set to thirty minutes", "in half an hour": a fuse runs as long as the words say. */
+const NUMBERS: Record<string, number> = { ein: 1, eine: 1, einer: 1, einem: 1, one: 1, a: 1, an: 1, zwei: 2, two: 2, drei: 3, three: 3, vier: 4, four: 4, fünf: 5, five: 5, sechs: 6, six: 6, sieben: 7, seven: 7, acht: 8, eight: 8, neun: 9, nine: 9, zehn: 10, ten: 10, zwölf: 12, twelve: 12, fünfzehn: 15, fifteen: 15, zwanzig: 20, twenty: 20, fünfundzwanzig: 25, 'twenty-five': 25, dreißig: 30, thirty: 30, vierzig: 40, forty: 40, fünfundvierzig: 45, 'forty-five': 45, fünfzig: 50, fifty: 50, sechzig: 60, sixty: 60, neunzig: 90, ninety: 90 };
+export function minutesIn(s: string): number | undefined {
+  if (/halben? stunde|half an hour/iu.test(s)) return 30; if (/dreiviertelstunde|three quarters of an hour/iu.test(s)) return 45; if (/viertelstunde|quarter of an hour/iu.test(s)) return 15;
+  const m = /(\d+|[\p{L}-]+)[ -](minuten?|minutes?|stunden?|hours?)(?!\p{L})/iu.exec(s), n = m && (/\d/.test(m[1]!) ? Number(m[1]) : NUMBERS[m[1]!.toLowerCase()]);
+  return n ? clamp(/^[sh]/iu.test(m[2]!) ? n * 60 : n, 1, 2880) : undefined;
+}
+/** Whoever only waits, with a charge in their hand or not, has set nothing up. "I hide behind the door" is no thing put away. */
+const LURKS = /(?<!\p{L})(?:ab|er)?(?:wart|lauer)|(?<!\p{L})(?:wait|lurk|ambush)/iu, SETS = /spann|bau|befestig|bind|install|verkabel|verdraht|zünder|präparier|(?<!\p{L})(?:set|rig|wire|attach|arm|plant|fuse|timer)(?!\p{L})/iu, MYSELF = /\p{L}*(?:versteck|stell|leg|setz|hide|place|lay|put)\p{L}* (?:mich|sich|myself|himself|herself)/giu;
+/** Whoever makes something uses up what it is made of, and whoever eats uses up the meal. */
+const MAKES = /(?<!\p{L})(?:\p{L}{0,5}(?:bau|bastel|mach|koch|brat|back|näh|knüpf|bind|fessel|brenn|zünd|heiz|füll|misch|rühr|schütt|gieß|benutz|verwend|reparier|flick|versorg|behandel)|iss|esse|trink|schluck|vergift|eat|drink|swallow|make|build|cook|bake|sew|tie|burn|light|mix|pour|stir|poison|use|using|repair|fix|mend|treat|bandage)/iu;
+/** How things come out of a pocket, and how they get lost. */
+const PULLS = /(?<!\p{L})(?:\p{L}{0,7}zieh|\p{L}{0,7}zog|pull|slip\p{L}* .* out)/iu, LOSES = /verlier|verlor|(?<!\p{L})(?:ent)?(?:fällt|fiel|gleitet|rutscht)|(?<!\p{L})(?:lose|lost|drop|fall|fell)/iu;
+const PUTS = /(?<!\p{L})(?:hin|ab|weg|zurück)?(?:ge)?(?:leg|versteck|stell|schieb|deponier|werf|wirf|lass|häng|bring|räum|vergrab|füll|put|hide|lay|place|drop|leave|throw|hang|stash|bury|fill)/iu, OPENS = /schlüssel|schloss|(?:auf|ab)(?:zu)?schließ|schließ\p{L}*\s[^.,;]*(?<!\p{L})ab(?!\p{L})|schließ\p{L}*\s.*(?<!\p{L})auf(?!\p{L})|aufbrech|brech\p{L}*\s.*(?<!\p{L})auf(?!\p{L})|knack|unlock|(?<!\p{L})(?:locks?|keys?|break|pry|force)(?!\p{L})/iu;
+/** Words for more than one thing. And what nobody just finds in a drawer. */
+const ALL = /(?<!\p{L})alles(?!\p{L})|etwas|vorr[aä]t|essen|essbar|proviant|lebensmittel|nahrung|getränk|sachen|(?<!\p{L})zeug(?!\p{L})|beute|habseligkeit|nützlich|brauchbar|wertvoll|plünder|raub|everything|(?:some|any)thing|food|supplies|useful|valuable|plunder|(?<!\p{L})(?:drinks?|things|stuff|loot|rob|belongings)(?!\p{L})/iu,
+  EATS = /(?<!\p{L})(?:iss|ess|trink|hunger|hungrig|durst|wasser|bier|wein(?!en)|schnaps|alkohol|flasche|dose|brot|suppe|kaffee|tee(?!\p{L})|eat|drink|hungry|thirst|water|beer|wine|liquor|bottle|can(?!\p{L})|tin|bread|soup|coffee|tea(?!\p{L}))/iu, DEAR = /pistole|gewehr|revolver|flinte|munition|spreng|bombe|granate|(?<!\p{L})(?:gift|gun|rifle|ammo|cash)|geld|pistol|ammunition|explosive|bomb|grenade|poison|money/iu;
 const BREAKS = /br[ieä]ch|broch|kaputt|zerspr|splitter|reiß|riss|knick|verb[io]e?g|stumpf|zerstör|schm[ie]lz|verbrenn|break|broke|snap|shatter|crack|tear|torn|bend|bent|blunt|destroy|melt|burn/iu;
 /** What only comes of an act that works. */
 const GAINS = ['item_new', 'food_new', 'takes', 'poison', 'trap', 'trap_gone', 'cook', 'path_open', 'path_closed', 'fact_new', 'fact_gone'];
 /** What a verdict changes about things and places, without what does not follow from the act. */
 function sound(w: World, a: Act, v: Verdict): Effect[] {
   const failed = v.outcome?.endsWith('fails'), blast = !!v.force && v.force !== 'none', story = `${a.what} ${v.result}`, assault = v.people?.some((f) => f.body === 'assaulted');
-  return v.effects.filter((e) => {
+  // A key that slips out of a pocket is lost and not gone. It lies here until somebody finds it.
+  const isLost = (e: Effect) => e.kind === 'item_gone' && !blast && !BREAKS.test(v.result) && w.items.some((i) => i.opens && i.name === e.name);
+  // Somebody else only loses it if the text says so. "The key stays where it is" is the usual end of a theft that fails.
+  const stays = (e: Effect) => isLost(e) && !LOSES.test(v.result) && w.items.some((i) => i.opens && 'name' in e && i.name === e.name && i.ownerId && i.ownerId !== a.by);
+  // Whoever pulls a key out of somebody's pocket has it, and whoever fetches a lamp has not used it up.
+  const gets = (name: string) => sentences(v.result).some((s) => speaks(s, name) && (GETS.test(s) || PULLS.test(s)) && !LOSES.test(s) && !BREAKS.test(s)), seized = new Set<Effect>();
+  const after = !failed && isKey(a.what) && (GETS.test(a.what) || PULLS.test(a.what));
+  const seize = (e: Effect): Effect | null => { if (e.kind !== 'item_gone' || blast || !(after || gets(e.name))) return null; const i = w.items.find((x) => x.opens && x.name === e.name && x.ownerId && x.ownerId !== a.by); if (!i) return null; const got: Effect = { kind: 'takes', name: e.name, qty: 1 }; seized.add(got); return got; };
+  const keeps = (e: Effect) => e.kind === 'item_gone' && gets(e.name) && !PUTS.test(v.result.replace(/Verstecke?s?(?!\p{L})/gu, '')) && w.items.some((i) => i.kind === 'other' && !i.opens && i.name === e.name) && !v.people?.some((f) => f.state === 'bound') && !v.effects.some((x) => x.kind === 'item_new' || x.kind === 'food_new');
+  return v.effects.map((e): Effect => seize(e) ?? (e.kind === 'item_gone' && isLost(e) && !stays(e) ? { kind: 'puts', name: e.name, qty: 1, hidden: true, lost: true } : e)).filter((e) => {
     // Where it fails, nothing new comes of it. Where it comes to sexual violence, no trace is described.
-    if (failed && !blast && GAINS.includes(e.kind)) return false;
+    if (seized.has(e)) return true;
+    if (keeps(e) || stays(e) || (failed && !blast && GAINS.includes(e.kind))) return false;
     if (assault && e.kind === 'fact_new') return false;
     // The model sometimes empties all pockets on the way: things only go where somebody speaks of them.
     if (e.kind === 'puts' || e.kind === 'gives') return speaks(story, e.name);
+    // "She packs all the food" names nothing, and for what comes out of a pocket there are many words.
+    if (e.kind === 'takes') return speaks(story, e.name) || ALL.test(story) || w.items.some((i) => i.ownerId && i.ownerId !== a.by && i.name === e.name);
+    if (e.kind === 'item_new' && e.found) return !DEAR.test(e.name);
     // A knife is not used up by what somebody makes with it. It has to break in the text as well.
     if (e.kind === 'broken') return speaks(story, e.name) && (blast || BREAKS.test(v.result));
-    return e.kind !== 'item_gone' || speaks(story, e.name) || v.effects.some((x) => x.kind === 'item_new' || x.kind === 'food_new');
+    return e.kind !== 'item_gone' || speaks(story, e.name) || v.effects.some((x) => (x.kind === 'item_new' && !x.found) || x.kind === 'food_new');
   });
 }
+/** What only happens later is not told in advance: "Without help he dies within two hours". */
+const AHEAD = /(?<!\p{L})(?:ohne Hilfe|(?:in|innerhalb) (?:\p{L}+ ){0,3}(?:Stunden?|Minuten|Tagen?)|without help|(?:in|within) (?:\p{L}+ ){0,3}(?:hours?|minutes?|days?))(?!\p{L})/iu, FADES = /(?<!\p{L})(?:stirbt|sterben|verblut\p{L}*|tot|bewusstlos|dies?|dead|unconscious|bleeds?)(?!\p{L})/iu;
+function onlyNow(story: string): string { const all = sentences(story), kept = all.filter((s) => !(AHEAD.test(s) && FADES.test(s))); return (kept.length ? kept : all).join(' '); }
+/** "Nobody is in the room" is left out where somebody is. */
+const EMPTY = /(?<!\p{L})(?:niemand|keiner|nobody|no one|no-one) (?:(?:ist|war|befindet sich|hält sich|is|was) (?:\p{L}+ )?(?:im|in|hier|da|dort|drin|inside|here|there)|(?:is|was) in)(?!\p{L})/iu;
+function peopled(story: string, others: boolean): string { const all = sentences(story), kept = others ? all.filter((s) => !EMPTY.test(s)) : all; return (kept.length ? kept : all).join(' '); }
 /** Leaves out what others do meanwhile: "Piet stands by and watches", "After a while Piet comes in". They decide that themselves. */
-function onlyTheAct(w: World, story: string, by: Person | null, touched: Set<Person>): string {
-  const all = sentences(story), kept = all.filter((s) => { const first = living(w).map((o) => ({ o, at: s.search(named(o.name)) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]; return !first || first.o === by || touched.has(first.o) || (first.at > 0 && (/(?<!\p{L})(?:er|sie|he|she)(?!\p{L})/iu.test(s.slice(0, first.at)) || (!!by && named(by.name).test(s)))); });
+function onlyTheAct(w: World, story: string, by: Person | null, touched: Set<Person>, things: string[] = []): string {
+  const all = sentences(story), kept = all.filter((s) => { const first = living(w).map((o) => ({ o, at: s.search(named(o.name)) })).filter((x) => x.at >= 0).sort((a, b) => a.at - b.at)[0]; return !first || first.o === by || touched.has(first.o) || things.some((n) => speaks(s, n)) || (first.at > 0 && (/(?<!\p{L})(?:er|sie|he|she)(?!\p{L})/iu.test(s.slice(0, first.at)) || (!!by && named(by.name).test(s)))); });
   return (kept.length ? kept : all).join(' ');
 }
 
@@ -356,38 +443,78 @@ export async function judge(w: World, a: Act, signal?: AbortSignal): Promise<Ver
   const near = present(w, here.id), pockets = p ? near.filter((o) => o !== p).flatMap((o) => itemsOf(w, o.id)) : [], fetch = p ? nextDoor(w, p) : [], beside = living(w).filter((o) => here.exits.includes(o.placeId)), dead = deadAt(w, here.id), traps = (w.traps ?? []).filter((x) => x.placeId === here.id && x !== a.trap);
   const can = dead.map((x) => ({ x, ...(p ? deeds(w, x, p, a.minutes) : { done: [], parts: [] }) }));
   const reach = [...near, ...beside], corpses = can.filter((c) => c.done.length || c.parts.length);
-  const far = p ? within(w, here, 1 + Math.min(3, Math.floor(a.minutes / 10))).map((o) => o.name) : [], roll = luck < 30 ? 'fails' : luck < 60 ? 'partly' : 'works';
+  // Doors that are locked for this person. Something that goes off has no key. A key that lies here in sight is as good as one in the pocket.
+  const inSight = p ? handy(w, p) : [], ready = inSight.filter((o) => o.locked);
+  const locks = [here, ...here.exits.map((e) => place(w, e)!)].filter((o) => o?.locked && !hasKey(w, p, o) && !inSight.includes(o)), steps = stepsIn(a.minutes);
+  // Whoever has a key can lock and unlock in passing. It is settled before the text, or the text locks a door that stays open.
+  const keyed = p ? [...new Set([...doorsOf(w, p, within(w, here, steps, p)), ...inSight])] : [], rooms = p && !p.bound && !lockedIn(p) ? [here, ...beside.map((o) => place(w, o.placeId)!)].filter((o, i, l) => l.indexOf(o) === i && present(w, o.id).some((x) => x !== p)) : [];
+  const reachable = (forced: Place[]) => (p ? within(w, here, steps, p, [...ready, ...forced]).map((o) => o.name) : []), far = reachable([]), roll = luck < 30 ? 'fails' : luck < 60 ? 'partly' : 'works';
   // First everything that happens, then the text: it can only tell what has been decided. The die binds the model: for
   // anything risky there is no other outcome on offer.
-  const BLAST = { enum: ['fire', 'explosion'] };
+  const BLAST = { enum: ['fire', 'explosion'] }, risky = `risky_${roll}`, lost = roll === 'fails';
   // Where it fails, nothing new is on offer either, or the text tells of a success the world knows nothing about.
-  const change = effects(w, [...items, ...pockets, ...fetch], p, false) as { items: { anyOf: { properties: { kind: { const: string } } }[] } };
-  const shape = (force: unknown, hit: Record<string, unknown>, outcome: string[], fails = false) => obj({
-    force, outcome: { enum: outcome }, secret: { type: 'boolean' }, ...(p && !fails && force !== BLAST && { later: left(w, [...items, ...pockets, ...fetch], p) }), ...hit,
+  const change = (fails: boolean) => effects(w, [...items, ...pockets, ...fetch], p, false, a.what, fails, far) as { items: { anyOf: { properties: { kind: { const: string } } }[] } }, changes = change(false), losses = change(true);
+  // What somebody has afterwards and did not have before is a question of its own, for each thing once. In a list the model repeats itself or takes whatever stands first.
+  // Only an act that is after something gets the question, or whoever ties somebody up takes their money as well.
+  const around = p ? [...items.filter((i) => i.ownerId !== p.id), ...pockets, ...fetch] : [], title = (i: Item) => itemName(w, i, p), after = GETS.test(a.what) || ALL.test(a.what);
+  const wanted = after ? about(a.what, ALL.test(a.what) || EATS.test(a.what) ? around : around.filter((i) => !MEAL.has(i.kind) || speaks(a.what, title(i))), title) : around.filter((i) => speaks(a.what, title(i)));
+  const lying = [...wanted.reduce((m, i) => m.set(title(i), Math.min(50, (m.get(title(i)) ?? 0) + i.qty)), new Map<string, number>())].slice(0, 16);
+  const shape = (force: unknown, hit: Record<string, unknown>, forced: Place[], outcome: string[], fails = false) => obj({
+    hurdle: text(90, 3),
+    ...(locks.length && { opens_door: forced.length ? { enum: forced.map((o) => o.name) } : { const: '-' } }), ...(forced.length && { door_after: { enum: ['broken', 'unlocked'] } }),
+    force, outcome: { enum: outcome }, secret: { type: 'boolean' }, ...(keyed.length && !fails && { doors_after: obj(Object.fromEntries(keyed.map((o) => [o.name, { enum: o === here ? ['locked_from_outside', 'locked_from_inside', 'open'] : ['locked', 'open'] }]))) }), ...(p && !fails && force !== BLAST && { later: left(w, [...items, ...pockets, ...fetch], p) }), ...(rooms.length && !fails && { shuts_in: { enum: ['-', ...rooms.map((o) => o.name)] } }), ...hit,
     ...(corpses.length && { bodies: list({ anyOf: corpses.map(({ x, done, parts }) => obj({ who: { const: x.name }, done: done.length ? list({ enum: done }, 2) : list({ enum: ['-'] }, 0), ...(parts.length && { takes: list(obj({ part: { enum: parts }, qty: int(1, Math.max(1, Math.min(20, Math.ceil(a.minutes / 6)))) }), 3) }) })) }, corpses.length) }),
-    effects: fails ? { ...change, items: { anyOf: change.items.anyOf.filter((k) => !GAINS.includes(k.properties.kind.const)) } } : change,
-    endsIn: { anyOf: [{ enum: [here.name, ...far] }, ...(p && w.places.length < 16 ? [obj({ name: text(28, 3), description: text(200, 10), ground: { enum: GROUNDS }, indoor: { type: 'boolean' } })] : [])] },
-    weight: int(0, 3), ...(fails || outcome.includes('risky_partly') ? { snag: text(90, fails ? 3 : 0) } : {}), result: text(260, 15), dead_now: list(reach.length ? { enum: reach.map((o) => o.name) } : { enum: ['-'] }, Math.min(reach.length, 12)),
+    ...(lying.length && !fails && { gets: obj(Object.fromEntries(lying.map(([n, most]) => [n, int(0, most)]))) }),
+    effects: fails ? { ...losses, items: { anyOf: losses.items.anyOf.filter((k) => !GAINS.includes(k.properties.kind.const)) } } : changes,
+    endsIn: { anyOf: [{ enum: [here.name, ...(forced.length ? reachable(forced) : far)] }, ...(p && w.places.length < MOST_PLACES && (forced.length || !locks.includes(here)) ? [obj({ name: text(28, 3), description: text(200, 10), ground: { enum: GROUNDS }, indoor: { type: 'boolean' } })] : [])] },
+    weight: int(0, 3), result: text(260, 15), dead_now: list(reach.length ? { enum: reach.map((o) => o.name) } : { enum: ['-'] }, Math.min(reach.length, 12)),
+    // What somebody finds in a drawer comes up while the text is written, so it is asked for afterwards, or it would be there in words only.
+    ...(after && !fails && { pocketed: list(text(28, 3), 4) }),
   });
   // Nobody in reach of a fire or an explosion is forgotten: each has to be decided on.
-  const each = obj(Object.fromEntries(reach.map((o) => [o.name, { enum: BLASTS.filter((h) => w.rules.death || (h !== 'killed' && h !== 'dying')) }])));
-  const struck = (deadly: boolean) => (reach.length ? { people: fates(w, near.length ? [...near, ...beside.filter((o) => o.locked)] : reach, !!p, true, p, { gentle: a.gentle, deadly }) } : {}), hit = struck(SELF.test(a.what)), risky = `risky_${roll}`, lost = roll === 'fails';
-  const shapes = [shape({ const: 'none' }, hit, lost ? ['easy_works'] : ['easy_works', risky]), shape({ const: 'none' }, struck(true), lost ? [risky, 'impossible_fails'] : ['impossible_fails'], true), shape(BLAST, reach.length ? { hits: each } : {}, ['easy_works', risky, 'impossible_fails'])];
+  const each = obj(Object.fromEntries(reach.map((o) => [o.name, { enum: BLASTS.filter((h) => w.rules.death || (h !== 'killed' && h !== 'dying')) }]))), burnt = reach.length ? { hits: each } : {};
+  const struck = (deadly: boolean) => (reach.length ? { people: fates(w, near.length ? [...near, ...beside.filter((o) => o.locked)] : reach, !!p, true, p, { gentle: a.gentle, deadly }) } : {}), hit = struck(SELF.test(a.what)), all = ['easy_works', risky, 'impossible_fails'];
+  // Without a key a door only gives way where the die lets it. What the form does not offer, the text cannot claim.
+  const shapes = [shape({ const: 'none' }, hit, [], lost ? ['easy_works'] : ['easy_works', risky]), shape({ const: 'none' }, struck(true), [], lost ? [risky, 'impossible_fails'] : ['impossible_fails'], true), shape(BLAST, burnt, [], all),
+    ...(locks.length && (!p || !lost) ? [shape({ const: 'none' }, hit, locks, p ? [risky] : all), shape(BLAST, burnt, locks, p ? [risky] : all)] : [])];
+  // Somebody who goes for a lock is told where there is none. An act that names no door means the one of this room.
+  const free = OPENS.test(a.what) ? [here, ...within(w, here, steps, p)].filter((o) => o && !o.locked && !keyed.includes(o)) : [], said = free.filter((o) => speaks(a.what, o.name)), loose = said.length ? said : free.filter((o) => o === here);
   const secretly = (knows?: string[]) => (p && !knows?.includes(p.id) ? ` [${t.gm.unknown}]` : '');
   const thing = (i: Item) => `${i.qty}x ${itemName(w, i, p)}${i.taint && !(p && i.taint.knows.includes(p.id)) ? ` [${t.items.tainted}${secretly(i.taint.knows)}]` : ''}`;
-  const { hits, endsIn, later, snag: _, ...r } = await ask<Omit<Verdict, 'endsIn'> & { endsIn: string | Found; hits?: Record<string, Fate['body']>; snag?: string; later?: { goes_off: 'never' | 'as_before' } | Omit<Extract<Effect, { kind: 'trap' }>, 'kind'> }>({
+  const { hits, endsIn: end, later, shuts_in, gets = {}, pocketed = [], doors_after: doors, hurdle: _, ...r } = await ask<Omit<Verdict, 'endsIn' | 'doors_after'> & { endsIn: string | Found; shuts_in?: string; gets?: Record<string, number>; pocketed?: string[]; doors_after?: Record<string, string>; hits?: Record<string, Fate['body']>; hurdle?: string; later?: { goes_off: 'never' | 'as_before' } | Omit<Extract<Effect, { kind: 'trap' }>, 'kind'> }>({
     system: t.judge({ premise: w.premise, tone: w.tone, places: w.places.map((o) => o.name), death: w.rules.death }),
     user: t.judgeAsk({
-      place: [`${here.name}.`, here.description, ...here.facts].join(' '), exits: names(w, here.exits), beyond: far.filter((n) => !names(w, here.exits).includes(n)), present: near.filter((o) => o !== p).map((o) => `${o.name} (${sketch(w, o)})`), next: beside.map((o) => t.gm.at(`${o.name} (${[...stateOf(w, o, true), bodyText(w, o)].join(', ')})`, place(w, o.placeId)!.name)),
+      place: [`${here.name}.`, here.description, ...here.facts].join(' '), exits: exitsOf(w, here, p), locks: locks.map((o) => o.name), open: loose.map((o) => `${o.name}${o.locked === undefined ? ` (${t.door.none})` : ''}`), keys: keyed.map((o) => `${o.name} (${o.locked ? t.door.shut : t.door.open}${inSight.includes(o) ? `, ${t.door.lies}` : ''})`), beyond: far.filter((n) => !names(w, here.exits).includes(n)), present: near.filter((o) => o !== p).map((o) => `${o.name} (${sketch(w, o)})`), next: beside.map((o) => t.gm.at(`${o.name} (${[...stateOf(w, o, true), bodyText(w, o)].join(', ')})`, place(w, o.placeId)!.name)),
       dead: can.map(({ x, done, parts }) => `${x.name} (${bodyLook(w, x)}, ${t.gm.died(x.how ?? x.cause ?? '')}${done[0] === 'found' ? `, ${t.gm.unknown}` : ''}${done.length || parts.length ? `; ${t.gm.can([...done, ...parts].join(', '))}` : ''}${p && done[0] !== 'found' && !hasBlade(w, p) && stageOf(w, x) !== 'bones' ? `; ${t.gm.noBlade}` : ''})`), traps: traps.map((x) => `${x.what}${secretly(x.knows)}`),
-      things: items.map(thing).join(', ') || t.nothing, fetch: fetch.map((i) => t.gm.at(thing(i), place(w, i.placeId)!.name)).join(', '), person: p ? `${p.name} (${sketch(w, p)})` : t.nobody, what: a.what, minutes: a.minutes, roll,
+      things: items.map(thing).join(', ') || t.nothing, fetch: fetch.map((i) => t.gm.at(thing(i), place(w, i.placeId)!.name)).join(', '), person: p ? `${p.name} (${sketch(w, p)})` : t.nobody, what: a.what, minutes: a.minutes,
     }),
     schema: { anyOf: shapes }, maxTokens: 760 + 45 * Math.min(reach.length, 12), temperature: 0.3, signal,
   });
+  // Whoever locks this door from outside stands outside, wherever the form puts them.
+  const endsIn = end === here.name && doors?.[here.name] === 'locked_from_outside' ? ways(w, here, p).find((o) => !keyed.includes(o))?.name ?? end : end;
+  // What goes under a jacket is not hidden in the room.
+  if (!PUTS.test(a.what)) r.effects = r.effects.filter((e) => e.kind !== 'puts' || !gets[e.name]);
+  r.effects = [...Object.entries(gets).flatMap(([name, qty]): Effect[] => (qty ? [{ kind: 'takes', name, qty }] : [])), ...r.effects];
+  for (const name of pocketed) {
+    const there = around.map(title).find((n) => alike(n, name)); if (!/\p{L}{3}/u.test(name) || (p && itemsOf(w, p.id).some((i) => alike(itemName(w, i, p), name))) || r.effects.some((e) => 'name' in e && (e.kind === 'item_new' || e.kind === 'food_new' || e.kind === 'takes') && alike(e.name, name))) continue;
+    r.effects.push(there ? { kind: 'takes', name: there, qty: 1 } : { kind: 'item_new', name, qty: 1, type: 'tool', found: true });
+  }
+  // Whoever bolts a door shuts in everybody behind it, also those the act was not about.
+  const room = rooms.find((o) => o.name === shuts_in), kept = room ? present(w, room.id).filter((o) => o !== p).map((o): Fate => { const f = r.people?.find((x) => x.who === o.name); return f && f.state !== 'same' ? f : { who: o.name, body: 'unharmed', saw_who: !r.secret, ...f, state: 'locked_in' }; }) : [];
+  if (kept.length) r.people = [...(r.people ?? []).filter((f) => !kept.some((k) => k.who === f.who)), ...kept];
+  // A bolted door is no trap, and neither is somebody who lies in wait. The model likes to make one of both, with a charge nobody has touched.
+  const set = later && 'what' in later && !r.effects.some((e) => e.kind === 'poison') ? { ...later, item: speaks(`${a.what} ${r.result} ${later.what}`, later.item) ? later.item : '-' } : undefined;
+  const lurks = LURKS.test(a.what) && !SETS.test(a.what) && !PUTS.test(a.what.replace(MYSELF, ''));
+  const waits = set && !lurks && (speaks(a.what, set.item) || (!room && !living(w).some((o) => named(o.name).test(set.what)))) ? set : undefined;
+  // Whoever smashes the lock of an open door has smashed it all the same.
+  const smashed = p && !r.opens_door?.match(/\p{L}/u) && !r.outcome?.endsWith('fails') && LOCK.test(a.what) && LOCK.test(r.result) && sentences(r.result).some((s) => BURST.test(s) && !NOT.test(s)) ? loose.find((o) => o.locked === false) : undefined;
+  if (smashed) Object.assign(r, { opens_door: smashed.name, door_after: 'broken' });
+  // A text that locks a door nobody can lock here says at least that it is only shut.
+  if (p && loose[0] && !room && !Object.values(doors ?? {}).some((now) => now !== 'open') && sentences(r.result).some((s) => SHUTS.test(s) && !NOT.test(s))) r.result = `${r.result} ${loose[0].locked === undefined ? t.door.onlyShut(loose[0].name) : t.door.noKey(loose[0].name)}`;
   return {
-    ...r, luck, ...(typeof endsIn === 'string' ? { endsIn } : { endsIn: endsIn.name, newPlace: endsIn }),
+    ...r, luck, ...(doors && { doors_after: Object.fromEntries(Object.entries(doors).map(([o, now]) => [o, now === 'open' ? 'open' as const : 'locked' as const])) }), ...(typeof endsIn === 'string' ? { endsIn } : { endsIn: endsIn.name, newPlace: endsIn }),
     // What still waits is no trace that everybody can read, and the charge in it is not a second one in the pocket. Poison waits by itself.
-    ...(later && 'what' in later && !r.effects.some((e) => e.kind === 'poison') && { effects: [...r.effects.filter((e) => e.kind !== 'fact_new' && (e.kind !== 'item_new' || later.item === '-')), { kind: 'trap' as const, ...later }] }),
+    ...(waits && { effects: [...r.effects.filter((e) => e.kind !== 'fact_new' && !(e.kind === 'puts' && e.name === waits.item) && (e.kind !== 'item_new' || waits.item === '-')), { kind: 'trap' as const, ...waits, ...(waits.goes_off === 'after_minutes' && { minutes: minutesIn(a.what) ?? minutesIn(r.result) ?? waits.minutes }) }] }),
     ...(hits && { people: Object.entries(hits).map(([who, body]) => ({ who, body, state: 'same' as const, saw_who: !r.secret })) }),
   };
 }
@@ -409,7 +536,8 @@ function strike(w: World, o: Person, f: Fate, story: string, by: Person | null, 
   if (body === 'dying') { o.health = Math.min(o.health, 20); sicken(w, o, 60, 10, 0, cause); }
   switch (f.state) {
     case 'bound': o.bound = true; letGo(w, o); break;
-    case 'locked_in': o.locked = o.placeId; break;
+    // With the key in hand it is the door that locks, for everybody.
+    case 'locked_in': { const room = place(w, o.placeId)!; if (room.locked !== undefined && hasKey(w, by, room)) setDoor(w, room, 'locked'); else o.locked = room.id; break; }
     case 'unconscious': knockOut(w, o, 40 + Math.round(random(w) * 120)); break;
     case 'free': delete o.bound; delete o.locked; delete o.carriedBy; break;
     case 'awake': delete o.out; o.sleeping = false; break;
@@ -433,7 +561,8 @@ function strike(w: World, o: Person, f: Fate, story: string, by: Person | null, 
 export function basis(w: World, a: Act, v: Verdict): string {
   const names = new Set([...(v.people ?? []), ...(v.bodies ?? [])].map((x) => x.who)), by = a.trap ? null : person(w, a.by) ?? null;
   const things = v.effects.flatMap((e) => (e.kind === 'takes' || e.kind === 'item_gone' || e.kind === 'broken' || e.kind === 'gives' || e.kind === 'puts' || e.kind === 'poison' ? [e] : e.kind === 'cook' ? [{ name: e.name, qty: 1 }] : []));
-  return JSON.stringify([w.people.filter((p) => names.has(p.name) || p === by).map((p) => [p.alive, p.placeId, p.sleeping, p.bound, p.locked, p.out, p.carriedBy, Math.round(p.health / 10), p.body?.lies, p.body?.marks, p.body?.left]),
+  const here = place(w, a.placeId);
+  return JSON.stringify([[here, ...(here?.exits ?? []).map((e) => place(w, e))].map((o) => o?.locked), w.people.filter((p) => names.has(p.name) || p === by).map((p) => [p.alive, p.placeId, p.sleeping, p.bound, p.locked, p.out, p.carriedBy, Math.round(p.health / 10), p.body?.lies, p.body?.marks, p.body?.left]),
     things.map((e) => w.items.filter((i) => itemName(w, i, by) === e.name && (i.placeId === a.placeId || (i.placeId && place(w, a.placeId)?.exits.includes(i.placeId)) || person(w, i.ownerId)?.placeId === a.placeId)).map((i) => [i.id, i.ownerId, i.placeId, i.qty >= e.qty]))]);
 }
 
@@ -456,7 +585,7 @@ function senseless(story: string, near: Person[], by: Person | null, touched: Pe
 /** Makes a verdict true: only for those the act can reach, and nobody learns more than they could notice. */
 export function enact(w: World, a: Act, v: Verdict): WorldEvent[] {
   const t = texts(w.language), here = place(w, a.placeId) as Place, by = person(w, a.by) ?? null, p = a.trap ? null : by, blast = !!v.force && v.force !== 'none';
-  const beside = new Set(here.exits), touched = new Map<Person, Fate>();
+  const beside = new Set(here.exits), touched = new Map<Person, Fate>(), open = w.places.filter((o) => !o.locked);
   const failed = v.outcome?.endsWith('fails') && !blast;
   for (const x of v.people ?? []) {
     // An act that fails ties nobody up and kills nobody, it leaves a scratch at most.
@@ -470,9 +599,17 @@ export function enact(w: World, a: Act, v: Verdict): WorldEvent[] {
   // Sexual violence is told in one sentence of ours and never in the words of the model. What follows from it stays.
   const abused = [...touched].filter(([, f]) => f.body === 'assaulted').map(([o]) => o.name), bare = p && !failed && !hasBlade(w, p) && deadAt(w, here.id).find((x) => stageOf(w, x) !== 'bones' && FLESH.test(v.result) && ![...itemsOf(w, p.id), ...visibleItems(w, p)].some((i) => FLESH.test(i.name)));
   // Nobody gets flesh off a body with bare hands, whatever the text says.
-  const told = abused.length ? t.assaults(p?.name ?? null, abused.join(', ')) : bare ? t.body_.noBlade(p.name) : blast ? v.result : calm(v.result);
-  const agreed = agree(w, told, near, dies, meant(w, told, worst, p, a.what), near.filter((o) => v.dead_now?.includes(o.name) && (GRAVE.has(touched.get(o)?.body) || (o === p && SELF.test(a.what)))));
-  const story = onlyTheAct(w, agreed, p, new Set([...dies, ...[...touched].filter(([, f]) => f.body !== 'unharmed' || f.state !== 'same').map(([o]) => o)]));
+  const told = abused.length ? t.assaults(p?.name ?? null, abused.join(', ')) : bare ? t.body_.noBlade(p.name) : peopled(onlyNow(blast ? v.result : calm(v.result)), room.some((o) => o !== p));
+  // A list of the dead that names everybody here, also those nobody has touched, was only filled in.
+  const count = near.every((o) => v.dead_now?.includes(o.name)) && near.some((o) => !GRAVE.has(touched.get(o)?.body)) ? [] : v.dead_now ?? [];
+  const agreed = agree(w, told, near, dies, meant(w, told, worst, p, a.what), near.filter((o) => count.includes(o.name) && (GRAVE.has(touched.get(o)?.body) || (o === p && SELF.test(a.what)))));
+  const acted = onlyTheAct(w, agreed, p, new Set([...dies, ...[...touched].filter(([, f]) => f.body !== 'unharmed' || f.state !== 'same').map(([o]) => o)]), v.effects.flatMap((e) => (e.kind === 'takes' || e.kind === 'gives' || e.kind === 'puts' ? [e.name] : [])));
+  // A key that lies here and turns in a door is in their hand from then on.
+  if (p && !failed) for (const o of handy(w, p)) if ((o.locked && v.endsIn === o.name) || (v.doors_after?.[o.name] && (v.doors_after[o.name] === 'locked') !== o.locked)) transfer(w, visibleItems(w, p).find((i) => i.opens === o.id)!, 1, { ownerId: p.id });
+  // Who locks up from outside has the key in their hand then, so it cannot be left behind that door, and the text says so. Hidden afterwards it may be.
+  const held = p && !failed ? doorsOf(w, p, within(w, here, stepsIn(a.minutes), p)).filter((o) => v.doors_after?.[o.name]) : [], outside = held.includes(here) && v.doors_after?.[here.name] === 'locked' && v.endsIn !== here.name;
+  const sounds = sound(w, a, v), stays = outside ? sounds.filter((e) => e.kind === 'puts' && (e.place ?? here.name) === here.name && w.items.some((i) => i.opens === here.id && i.name === e.name)) : [], changes = sounds.filter((e) => !stays.includes(e));
+  const story = stays.length ? [...sentences(acted).filter((s, i) => !i || !isKey(s)), t.door.keeps(p!.name)].join(' ') : acted;
   for (const o of dies) touched.set(o, { ...touched.get(o) ?? { who: o.name, state: 'same', saw_who: true }, body: 'killed' });
   for (const o of senseless(story, near, p, [...touched.keys()])) if (!dies.has(o) && !o.out) touched.set(o, { ...touched.get(o) ?? { who: o.name, body: 'unharmed', saw_who: true }, state: 'unconscious' });
 
@@ -498,14 +635,18 @@ export function enact(w: World, a: Act, v: Verdict): WorldEvent[] {
     const x = lying.find((o) => o.name === b.who); if (!x || !p) continue;
     const { done, parts } = deeds(w, x, p, a.minutes);
     for (const { part, qty } of b.takes ?? []) if (parts.includes(part)) takePart(w, x, part, qty, p, knows);
-    for (const d of new Set(b.done)) if (done.includes(d)) doTo(w, x, d, p, knows);
+    for (const d of new Set(b.done)) if (done.includes(d) && (d !== 'opened' || b.takes?.length || CUTS.test(`${a.what} ${v.result}`))) doTo(w, x, d, p, knows);
     if (stageOf(w, x) === 'gone') delete x.carriedBy;
   }
-  // Sometimes the piece cut off a body is only written down as food. It comes from the body all the same.
-  const piece = p && !failed && !(v.bodies ?? []).some((b) => b.takes?.length) ? v.effects.find((e) => e.kind === 'food_new' && ofBody(w, here.id, e.name)) : undefined;
-  if (piece?.kind === 'food_new' && !itemsOf(w, p!.id).some(human)) { const x = lying.filter((o) => deeds(w, o, p!, a.minutes).parts.includes('flesh')).sort((o, q) => Number(named(q.name).test(story)) - Number(named(o.name).test(story)))[0]; if (x) takePart(w, x, 'flesh', piece.qty, p, knows); }
+  // Sometimes the piece cut off a body is only written down as food, or as some other thing. It comes from the body all the same.
+  const piece = p && !failed && !(v.bodies ?? []).some((b) => b.takes?.length) ? v.effects.find((e) => (e.kind === 'food_new' || (e.kind === 'item_new' && FLESH.test(e.name))) && ofBody(w, here.id, e.name)) : undefined;
+  if (piece && 'qty' in piece && !itemsOf(w, p!.id).some(human)) { const x = lying.filter((o) => deeds(w, o, p!, a.minutes).parts.includes('flesh')).sort((o, q) => Number(named(q.name).test(story)) - Number(named(o.name).test(story)))[0]; if (x) takePart(w, x, 'flesh', piece.qty, p, knows); }
+  const door = failed || !v.opens_door ? undefined : w.places.find((o) => o.name === v.opens_door && (!!o.locked || (o.locked === false && v.door_after === 'broken')));
+  if (door) {
+    setDoor(w, door, v.door_after === 'unlocked' ? 'open' : 'broken'); if (v.door_after !== 'unlocked' && !door.facts.includes(t.door.broken)) door.facts = [...door.facts, t.door.broken].slice(-6);
+    if (door !== here) for (const o of present(w, door.id)) if (!o.sleeping) { remember(o, w.t, t.memory.doorGivesWay(door.name), 4); o.nextAt = Math.min(o.nextAt, w.t + 1); }
+  }
   // A charge that has gone off is gone, whatever else was written down.
-  const changes = sound(w, a, v);
   if (p && v.force === 'explosion') for (const i of itemsOf(w, p.id)) if (i.kind !== 'food' && i.kind !== 'drink' && speaks(a.what, i.name) && !changes.some((e) => 'name' in e && e.name === itemName(w, i, p))) useUp(w, i, 1);
   events.push(...applyEffects(w, changes, here.id, p, knows));
   // A fire burns on. Unless somebody puts it out, it is decided once more what it does to those who are still there.
@@ -515,9 +656,14 @@ export function enact(w: World, a: Act, v: Verdict): WorldEvent[] {
   if (p?.alive) {
     // What is done in secret does not show.
     if (v.secret) p.doing = t.doing.hiding;
-    const went = arrive(w, p, v.endsIn, v.newPlace), to = place(w, p.placeId)!;
+    const went = arrive(w, p, v.endsIn, v.newPlace, open.filter((o) => o.locked)), to = place(w, p.placeId)!;
     if (went.length) for (const [o, f] of touched) if (ALONG.has(f.state) && o.alive && o.placeId === here.id) travel(w, o, to);
     events.push(...went);
+    // Last of all, wherever they are now: whoever goes in and locks up sits behind a locked door.
+    if (!failed && !v.people?.some((f) => f.state === 'locked_in')) for (const [name, now] of Object.entries(v.doors_after ?? {})) {
+      const o = held.find((x) => x.name === name) ?? [here, ...here.exits.map((e) => place(w, e))].find((x) => x?.name === name); if (!o || o.locked === undefined || o.locked === (now === 'locked') || (!held.includes(o) && !hasKey(w, p, o))) continue;
+      setDoor(w, o, now); for (const x of present(w, o.id)) if (x !== p && !x.sleeping && o !== here) { remember(x, w.t, (o.locked ? t.memory.lockedOutside : t.memory.unlockedOutside)(o.name), 3); x.nextAt = Math.min(x.nextAt, w.t + 2); }
+    }
   }
   return events;
 }
@@ -525,11 +671,16 @@ export function enact(w: World, a: Act, v: Verdict): WorldEvent[] {
 /** Something happens to the world: sent by the user or by the director. */
 export async function happen(w: World, wish: string, origin: 'god' | 'world', signal?: AbortSignal): Promise<WorldEvent[]> {
   const t = texts(w.language), all = living(w);
-  const r = await ask<{ event: string; where: string; people?: Fate[]; effects: Effect[]; dead_now?: string[] }>({
+  const space = w.places.length < MOST_PLACES;
+  const r = await ask<{ new_places?: (Site & { next_to: string; locked: boolean })[]; asks_for_new_place?: boolean; event: string; where: string; people?: Fate[]; effects: Effect[]; dead_now?: string[] }>({
     system: t.happen(w),
-    user: t.happenAsk({ when: when(w, w.t), wish, places: w.places.map((o) => ({ name: o.name, description: [o.description, ...o.facts].join(' '), present: present(w, o.id).map((p) => [p.name, ...stateOf(w, p, true)].join(' ')), dead: visibleDead(w, o.id).map((x) => `${x.name} (${bodyLook(w, x)})`), things: things(w, w.items.filter((i) => i.placeId === o.id), null) })) }),
-    schema: obj({ where: { enum: [...w.places.map((p) => p.name), t.everywhere] }, ...(all.length && { people: fates(w, all, false, false) }), effects: effects(w, w.items.filter((i) => i.placeId), null, true), event: text(420, 10), ...(all.length && { dead_now: list({ enum: all.map((o) => o.name) }, Math.min(all.length, 12)) }) }), maxTokens: 900 + 40 * Math.min(all.length, 12), temperature: 0.6, signal,
+    user: t.happenAsk({ when: when(w, w.t), wish, places: w.places.map((o) => ({ name: o.locked ? `${o.name} (${t.door.shut})` : o.name, description: [o.description, ...o.facts].join(' '), present: present(w, o.id).map((p) => [p.name, ...stateOf(w, p, true)].join(' ')), dead: visibleDead(w, o.id).map((x) => `${x.name} (${bodyLook(w, x)})`), things: things(w, w.items.filter((i) => i.placeId === o.id), null) })) }),
+    // Whether the event asks for a new place is settled first, so it does not end up as a sentence only.
+    schema: obj({ ...(space ? { new_places: list(obj({ name: text(28, 3), next_to: { enum: w.places.map((p) => p.name) }, description: text(200, 10), ground: { enum: GROUNDS }, indoor: { type: 'boolean' }, size: int(1, 3), locked: { type: 'boolean' } }), Math.min(2, MOST_PLACES - w.places.length)) } : { asks_for_new_place: { type: 'boolean' } }), where: { enum: [...w.places.map((p) => p.name), t.everywhere] }, ...(all.length && { people: fates(w, all, false, false) }), effects: effects(w, w.items.filter((i) => i.placeId), null, true), event: text(420, 10), ...(all.length && { dead_now: list({ enum: all.map((o) => o.name) }, Math.min(all.length, 12)) }) }), maxTokens: 900 + 40 * Math.min(all.length, 12), temperature: 0.6, signal,
   });
+  if (r.asks_for_new_place && origin === 'god') throw new UserError('places_full');
+  const isNew: { place: Place; next: Place }[] = [];
+  for (const { next_to, locked, ...s } of r.new_places ?? []) { const next = w.places.find((o) => o.name === next_to)!; if (w.places.some((o) => o.name.toLowerCase() === s.name.toLowerCase())) continue; const { place: o } = addPlace(w, s, [next]); if (locked) o.locked = true; isNew.push({ place: o, next }); }
   const at = w.places.find((p) => p.name === r.where), hit = new Map<Person, Fate>(), near = all.filter((p) => !at || p.placeId === at.id);
   for (const f of r.people ?? []) { const o = all.find((x) => x.name === f.who); if (o && (near.includes(o) || at?.exits.includes(o.placeId))) hit.set(o, f); }
   const dies = new Set(w.rules.death ? [...hit].filter(([, f]) => f.body === 'killed').map(([o]) => o) : []), worst = [...hit].filter(([, f]) => BAD.has(f.body));
@@ -540,7 +691,17 @@ export async function happen(w: World, wish: string, origin: 'god' | 'world', si
   for (const p of near) if (rouse(w, p)) { remember(p, w.t, story, 4); p.nextAt = Math.min(p.nextAt, w.t + 1 + Math.floor(random(w) * 4)); }
   for (const o of w.places) if (!at || o === at) { o.quietUntil = 0; o.talk = 0; }
   for (const [o, f] of hit) { out.push(...strike(w, o, f, story, null, false, t.cause.event, t.cause.event)); if (!o.alive) o.how = story.slice(0, 240); }
+  for (const n of isNew) for (const o of present(w, n.next.id)) if (!o.sleeping && !near.includes(o)) { remember(o, w.t, t.memory.placeAppears(n.place.name, n.next.name), 4); o.nextAt = Math.min(o.nextAt, w.t + 2); }
   return [...out, ...applyEffects(w, r.effects, at?.id ?? w.places[0]!.id, null)];
+}
+
+/** A place in the words of the user becomes one this world can use. Whatever they set themselves is not up to the model. */
+export async function inventPlace(w: World, wish: string, set: Partial<Site>, next: Place[], always: boolean, signal?: AbortSignal): Promise<Site & { notice?: string }> {
+  const t = texts(w.language), fixed = <T>(v: T | undefined, or: unknown) => (v === undefined ? or : { const: v });
+  return ask<Site & { notice?: string }>({
+    system: t.invent, user: t.inventPlace({ premise: w.premise, places: w.places.map((o) => ({ name: o.name, description: o.description })), wish, next: next.map((o) => o.name), always }),
+    schema: obj({ name: fixed(set.name, text(28, 3)), indoor: fixed(set.indoor, { type: 'boolean' }), ground: fixed(set.ground, { enum: GROUNDS }), size: fixed(set.size, int(1, 3)), description: prose(260, 25), props: list({ enum: FURNITURE }, 7, 1), ...(!always && { notice: text(220, 15) }) }), maxTokens: 700, temperature: 0.3, signal,
+  });
 }
 
 export async function direct(w: World, recent: string[], signal?: AbortSignal): Promise<WorldEvent[]> {
@@ -569,7 +730,8 @@ export async function reflect(w: World, p: Person, signal?: AbortSignal): Promis
 export type Chapter = { title: string; text: string; tension: number; turning: string };
 export const narrate = (w: World, events: WorldEvent[], before: string, signal?: AbortSignal) => {
   const t = texts(w.language), name = (id: string | null) => person(w, id)?.name ?? '';
-  const log = events.map((e) => `${when(w, e.t)} [${place(w, e.placeId)?.name ?? t.everywhere}] ${e.kind === 'speech' ? t.log.said(name(e.actorId), e.targetId ? name(e.targetId) : null, e.text) : e.kind === 'relation' ? t.log.relation(name(e.actorId), name(e.targetId), e.text, `${(e.delta ?? 0) > 0 ? '+' : ''}${e.delta}`) : e.text}`).join('\n');
+  // What was only set, like a number or a rule, did not happen to anybody.
+  const log = events.filter((e) => e.kind !== 'god' || e.weight > 0).map((e) => `${when(w, e.t)} [${place(w, e.placeId)?.name ?? t.everywhere}] ${e.kind === 'speech' ? t.log.said(name(e.actorId), e.targetId ? name(e.targetId) : null, e.text) : e.kind === 'relation' ? t.log.relation(name(e.actorId), name(e.targetId), e.text, `${(e.delta ?? 0) > 0 ? '+' : ''}${e.delta}`) : e.text}`).join('\n');
   return ask<Chapter>({ system: t.narrate(w.premise), user: t.narrateAsk(before, log), schema: obj({ title: text(80, 4), text: text(1400, 40), tension: int(0, 100), turning: text(260, 0) }), maxTokens: 900, temperature: 0.5, signal });
 };
 
@@ -577,50 +739,49 @@ export const narrate = (w: World, events: WorldEvent[], before: string, signal?:
 
 export type Draft = {
   language: Language; title: string; premise: string; tone: string; startMinute: number; setting?: Setting; rules: World['rules'];
-  places: { name: string; description: string; indoor: boolean; ground: Place['ground']; size: number; props: string[]; exits: string[]; facts: string[] }[];
+  places: { name: string; description: string; indoor: boolean; ground: Place['ground']; size: number; props: string[]; exits: string[]; facts: string[]; lock?: { key: KeySpot | null } }[];
   people: { name: string; age: number; role: string; character: string; goal: string; secret: string; limits?: string; voice: string; place: string }[];
   items: { name: string; kind: ItemKind; qty: number; place: string; hidden: boolean }[];
   relations: { from: string; to: string; value: number; note: string }[];
 };
 export type InventStage = 'world' | 'people' | 'things';
 
-const OUTDOORS = new Set<string>(['grass', 'sand', 'earth', 'water', 'snow']);
+/** Ideas in which a lock may play a part. Only then is it asked for, so not every cellar ends up locked. */
+const LOCKS = /schlüssel|schloss|abgeschlossen|verschlossen|verriegelt|(?:ab|zu|ver)gesperrt|versperrt|lock|(?<!\p{L})keys?(?!\p{L})/iu;
 const noStop = (s: string) => s.replace(/\.$/, '');
 
 export async function invent(idea: string, count: number, language: Language, onStage: (s: InventStage) => void, signal?: AbortSignal): Promise<Draft> {
   const t = texts(language), system = t.invent;
   onStage('world');
   // First the plan, then every place on its own, knowing its neighbours. In one go the model tends to stop after the first room.
-  const about = { title: text(50, 3), premise: prose(900, 60), tone: prose(90, 5), startHour: int(6, 20), supplies: { type: 'boolean' }, setting: { enum: SETTINGS } }, title = { type: 'string', pattern: '^[A-ZÄÖÜ][A-Za-zÄÖÜäöüßé]{1,17}( [A-Za-zÄÖÜäöüßé]{2,14})?$' };
-  const draw = () => ask<{ title: string; premise: string; tone: string; startHour: number; supplies: boolean; setting: Setting; places: string[] }>({
-    system, user: t.inventWorld(idea, count), schema: { anyOf: [obj({ ...about, oneRoom: { const: true }, places: list(title, 1, 1) }), obj({ ...about, oneRoom: { const: false }, places: list(title, 8, 4) })] }, maxTokens: 1000, temperature: 0.6, signal,
+  const about = { title: text(50, 3), premise: prose(900, 60), tone: prose(90, 5), startHour: int(6, 20), supplies: { type: 'boolean' }, setting: { enum: SETTINGS } }, title = { type: 'string', pattern: '^[A-ZÄÖÜ][A-Za-zÄÖÜäöüßé]{1,17}( [A-Za-zÄÖÜäöüßé]{2,14}| [0-9]{1,3})?$' };
+  const callers = list(obj({ name: text(16, 2), gender: { enum: ['man', 'woman'] } }), 12);
+  const draw = () => ask<{ title: string; premise: string; tone: string; startHour: number; supplies: boolean; setting: Setting; places: string[]; named?: { name: string; gender: Gender }[] }>({
+    system, user: t.inventWorld(idea, count), schema: { anyOf: [obj({ ...about, oneRoom: { const: true }, places: list(title, 1, 1), named: callers }), obj({ ...about, oneRoom: { const: false }, places: list(title, 8, 4), named: callers })] }, maxTokens: 1000, temperature: 0.6, signal,
   });
   let plan = await draw();
   // Now and then the model slips into English in the middle of a German sentence.
   if (language === 'de' && (plan.premise.match(/\b(the|and|of|with|to|only|by)\b/gi)?.length ?? 0) > 1) plan = await draw();
   if (plan.setting === 'rock' && buried(idea)) plan.setting = 'cellar';
   const titles = [...new Set(plan.places)], pairs = titles.flatMap((a, i) => titles.slice(i + 1).map((b) => `${a} | ${b}`));
-  const site = await ask<{ places: Record<string, Omit<Draft['places'][number], 'name' | 'exits' | 'facts'>>; paths: string[] }>({
-    system, user: t.inventPlaces({ idea, premise: plan.premise, places: titles }),
-    schema: obj({ places: obj(Object.fromEntries(titles.map((n) => [n, obj({ description: prose(260, 25), indoor: { type: 'boolean' }, ground: { enum: GROUNDS }, size: int(1, 3), props: list({ enum: PROPS }, 7, 1) })]))), paths: list({ enum: pairs.length ? pairs : ['-'] }, Math.min(pairs.length, titles.length + 3), Math.min(titles.length - 1, pairs.length)) }),
+  const locks = LOCKS.test(idea) && titles.length > 1;
+  const site = await ask<{ places: Record<string, Omit<Draft['places'][number], 'name' | 'exits' | 'facts' | 'lock'> & { locked?: boolean }>; paths: string[] }>({
+    system, user: t.inventPlaces({ idea, premise: plan.premise, places: titles, locks }),
+    schema: obj({ places: obj(Object.fromEntries(titles.map((n) => [n, obj({ description: prose(260, 25), indoor: { type: 'boolean' }, ground: { enum: GROUNDS }, size: int(1, 3), props: list({ enum: FURNITURE }, 7, 1), ...(locks && { locked: { type: 'boolean' } }) })]))), paths: list({ enum: pairs.length ? pairs : ['-'] }, Math.min(pairs.length, titles.length + 3), Math.min(titles.length - 1, pairs.length)) }),
     maxTokens: 320 * titles.length + 300, temperature: 0.5, signal,
   });
   const world = { ...plan, places: titles.map((name) => ({ name, ...site.places[name]! })) };
   if (world.places.length === 1) world.places[0]!.size = 3;
-  for (const o of world.places) {
-    // The model likes to call a beach a room.
-    if (building(o.name)) { o.indoor = true; if (OUTDOORS.has(o.ground)) o.ground = 'wood'; }
-    if (OUTDOORS.has(o.ground)) o.indoor = false;
-    // What the text shows has to be in the picture, and a wardrobe does not belong on a beach.
-    o.props = furnish(sensible(o.props, o.name, o.indoor), o.description, o.indoor).filter((x) => (o.indoor || !HOUSEHOLD.has(x)) && (x !== 'palm' || world.setting === 'sea' || world.setting === 'desert'));
-  }
+  world.places = world.places.map((o) => plausible(o, world.setting));
   const names = world.places.map((o) => o.name), somewhere = { enum: names };
   const head = t.inventHead({ idea, ...world });
 
   onStage('people');
-  const people: Draft['people'] = [], cast = slots(idea, count);
+  // Only names that really stand in the idea, each of them once.
+  const known = (plan.named ?? []).map((n) => ({ ...n, name: n.name.trim().split(' ')[0]! })).filter((n, i, l) => named(n.name).test(idea) && l.findIndex((x) => x.name === n.name) === i);
+  const people: Draft['people'] = [], cast = withNames(slots(idea, count), known);
   // The gender comes before the name, so the name follows it.
-  const Person = (g: Gender | null) => obj({ gender: g ? { const: g } : { enum: ['man', 'woman'] }, name: text(16, 2), age: int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), limits: text(360, 30), secret: text(300, 10), place: somewhere });
+  const Person = ({ gender: g, name }: (typeof cast)[number]) => obj({ gender: g ? { const: g } : { enum: ['man', 'woman'] }, name: name ? { const: name } : text(16, 2), age: int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), limits: text(360, 30), secret: text(300, 10), place: somewhere });
   while (people.length < count) {
     const who = cast.slice(people.length, people.length + 4);
     const r = await ask<{ people: Record<string, Draft['people'][number] & { gender: Gender }> }>({ system, user: t.inventPeople(head, people, who), schema: obj({ people: obj(Object.fromEntries(who.map((g, i) => [`person${i + 1}`, Person(g)]))) }), maxTokens: 600 * who.length, temperature: 0.65, signal });
@@ -634,9 +795,10 @@ export async function invent(idea: string, count: number, language: Language, on
   const who = { enum: people.map((p) => p.name) };
   const stock = (min: number) => list(obj({ name: text(34, 3), qty: int(1, 99), place: somewhere, hidden: { type: 'boolean' } }), 5, min);
   const need = world.supplies ? 1 : 0;
-  const rest = await ask<{ relations: Draft['relations'] } & Record<ItemKind, Omit<Draft['items'][number], 'kind'>[]>>({
-    system, user: t.inventThings(head, people),
-    schema: obj({ food: stock(need), drink: stock(need), medicine: stock(0), weapon: stock(0), tool: stock(0), other: stock(1), relations: list(obj({ from: who, to: who, value: int(-80, 80), note: text(160, 5) }), Math.min(24, count * 2)) }),
+  const locked = world.places.filter((o) => o.locked).map((o) => o.name);
+  const rest = await ask<{ relations: Draft['relations']; keys?: Record<string, { in_idea: boolean; at: string; hidden: boolean }> } & Record<ItemKind, Omit<Draft['items'][number], 'kind'>[]>>({
+    system, user: t.inventThings(head, people, locked),
+    schema: obj({ ...(locked.length && { keys: obj(Object.fromEntries(locked.map((n) => [n, obj({ in_idea: { type: 'boolean' }, at: { enum: [...people.map((p) => p.name), ...names] }, hidden: { type: 'boolean' } })]))) }), food: stock(need), drink: stock(need), medicine: stock(0), weapon: stock(0), tool: stock(0), other: stock(1), relations: list(obj({ from: who, to: who, value: int(-80, 80), note: text(160, 5) }), Math.min(24, count * 2)) }),
     maxTokens: 3000, temperature: 0.6, signal,
   });
   const exits: Record<string, Set<string>> = Object.fromEntries(names.map((n) => [n, new Set<string>()]));
@@ -652,8 +814,9 @@ export async function invent(idea: string, count: number, language: Language, on
   return {
     language, title: noStop(world.title), premise: world.premise, tone: noStop(world.tone), startMinute: world.startHour * 60, setting: world.setting,
     rules: { needs: world.supplies, death: true, director: 1, pace: 'normal', hungerFactor: 1, endDay: null },
-    places: world.places.map((o) => ({ ...o, exits: [...exits[o.name]!], facts: [] })), people,
-    items: ITEM_KINDS.flatMap((kind) => rest[kind].map((d) => ({ ...d, name: noStop(d.name), kind }))),
+    places: world.places.map(({ locked: shut, ...o }) => { const key = rest.keys?.[o.name]; return { ...o, exits: [...exits[o.name]!], facts: [], ...(shut && { lock: { key: key?.in_idea ? (people.some((p) => p.name === key.at) ? { person: key.at } : { place: key.at, hidden: key.hidden }) : null } }) }; }), people,
+    // The key to a locked place comes with its lock. Another one that opens nothing would only fool people.
+    items: ITEM_KINDS.flatMap((kind) => rest[kind].map((d) => ({ ...d, name: noStop(d.name), kind }))).filter((d) => !isKey(d.name) || !locked.length || !(/^(?:schlüssel|keys?)$/i.test(d.name) || locked.some((n) => d.name.toLowerCase().includes(n.toLowerCase())))),
     relations: rest.relations.filter((r) => r.from !== r.to),
   };
 }

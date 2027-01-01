@@ -4,7 +4,7 @@ import { fakeModel } from './model.ts';
 
 const shared = await fakeModel({ slots: 14 });
 process.env.LLM_URL = shared.url;
-const { ask, askFor, ModelGone, serverAt } = await import('../src/llm.ts');
+const { ask, askFor, ModelGone, serverAt, umlauts } = await import('../src/llm.ts');
 after(() => shared.close());
 
 const think = (world: number, who: string, url: string | null = null) => askFor(world, url, () => ask({ system: 's', user: `${world}/${who}`, schema: {}, seat: who }));
@@ -79,4 +79,10 @@ test('worlds that share a model leave it alone once somebody has stopped it, unt
   await new Promise((r) => setTimeout(r, 5));
   await assert.rejects(from(2), ModelGone, 'another one that ran at that moment');
   await assert.rejects(from(2, Date.now()), (e: Error) => !(e instanceof ModelGone), 'somebody wants it now, so it is asked');
+});
+
+test('a German text spelt without umlauts gets them back, and nothing else changes', () => {
+  assert.equal(umlauts('Er hat den Schluessel fuer Zimmer 7 aus dem Brett genommen, und die Gaeste hoeren es spaeter.'), 'Er hat den Schlüssel für Zimmer 7 aus dem Brett genommen, und die Gäste hören es später.');
+  assert.equal(umlauts('Er war zuerst beim Bauer, fuer eine neue Mauer, mit aktuell teurem Feuerholz aus der Quelle.'), 'Er war zuerst beim Bauer, für eine neue Mauer, mit aktuell teurem Feuerholz aus der Quelle.');
+  for (const s of ['Eine neue Mauer aus teurem Stein, aktuell zuerst beim Bauern gesehen, mit Feuer.', 'The blue poet does not value true shoes, and the queen argues with Michael.', 'Schluessel']) assert.equal(umlauts(s), s);
 });

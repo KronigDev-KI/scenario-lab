@@ -1,16 +1,20 @@
-import { Pause, Play, Radio, Rewind, Split } from 'lucide-react';
+import { Pause, Play, Radio, Rewind, Split, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { clockOf, dayOf, PACES } from '../../../server/src/world.ts';
 import { HOURS } from '../stage/light.ts';
 import { useT } from '../i18n/index.tsx';
-import { api } from '../api.ts';
+import { type Act, api } from '../api.ts';
 import { Segments, useAct } from '../ui/ui.tsx';
-import type { Intervention } from '../../../server/src/god.ts';
+import type { StoredEvent } from '../../../server/src/db.ts';
 import { type RunStore, stepAt } from './useRun.ts';
 
 const GOALS = [['endless', null], ['hours', 6], ['day', 24], ['days3', 72], ['days10', 240]] as const;
 
-export function Timeline({ run, act: god, onBranch }: { run: RunStore; act: (a: Intervention) => Promise<boolean>; onBranch: () => void }) {
+/** What the user changed, gathered where the pins would cover each other. */
+type Pin = { at: number; list: StoredEvent[] };
+const PIN = 15, SHOWN = 5;
+
+export function Timeline({ run, act: god, onBranch }: { run: RunStore; act: Act; onBranch: () => void }) {
   const act = useAct(), bar = useRef<HTMLDivElement>(null), [hover, setHover] = useState<number | null>(null), drag = useRef(false), [ghost, setGhost] = useState<number | null>(null), wait = useRef(0), [menu, setMenu] = useState(false);
   const texts = useT(), l = texts.time, w = run.look!.state, end = Math.max(60, run.live!.state.t), t = ghost ?? w.t, pct = (x: number) => (x / end) * 100;
   /** The sky as it was: night, dawn, day and dusk of every day, side by side. */
@@ -23,8 +27,23 @@ export function Timeline({ run, act: god, onBranch }: { run: RunStore; act: (a: 
   const days = useMemo(() => Array.from({ length: Math.floor((w.startMinute + end) / 1440) }, (_, i) => (i + 1) * 1440 - w.startMinute), [end, w.startMinute]);
   const at = (e: { clientX: number }) => { const r = bar.current!.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * end; };
   const seek = (x: number, now = false) => { setGhost(x); clearTimeout(wait.current); wait.current = window.setTimeout(async () => { await run.goto(stepAt(run.index, x)); setGhost(null); }, now ? 0 : 90); };
-  const chapter = hover === null ? null : run.chapters.find((c) => hover >= c.t0 && hover <= c.t1), mark = hover === null ? null : run.marks.filter((m) => Math.abs(pct(m.t) - pct(hover)) < 0.7).sort((a, b) => b.weight - a.weight)[0];
   const { running, stopAt } = run.status;
+
+  const [wide, setWide] = useState(900), [open, setOpen] = useState<number | null>(null), list = useRef<HTMLDivElement>(null);
+  useEffect(() => { const o = new ResizeObserver(([e]) => setWide(e!.contentRect.width || 900)); o.observe(bar.current!); return () => o.disconnect(); }, []);
+  /** Never cut short, however long the world has lived: what the user did is the one thing they look for here. */
+  const pins = useMemo(() => {
+    const out: Pin[] = [];
+    for (const m of run.marks.filter((x) => x.kind === 'god' || x.kind === 'relation')) { const p = out.at(-1); if (p && ((m.t - p.at) / end) * wide < PIN) p.list.push(m); else out.push({ at: m.t, list: [m] }); }
+    return out;
+  }, [run.marks, end, wide]);
+  const others = useMemo(() => run.marks.filter((m) => m.kind !== 'god' && m.kind !== 'relation').slice(-240), [run.marks]);
+  const chapter = hover === null ? null : run.chapters.find((c) => hover >= c.t0 && hover <= c.t1), mark = hover === null ? null : others.filter((m) => Math.abs(pct(m.t) - pct(hover)) < 0.7).sort((a, b) => b.weight - a.weight)[0];
+  /** Feelings the user set in a world from before 0.4 only have a reason, no sentence. */
+  const says = (m: StoredEvent) => { const name = (id: string | null) => run.live!.state.people.find((p) => p.id === id)?.name ?? '?'; return m.kind === 'relation' ? `${name(m.actorId)} → ${name(m.targetId)}: ${(m.delta ?? 0) > 0 ? '+' : ''}${m.delta ?? 0}, ${m.text}` : m.text; };
+  const near = hover === null ? undefined : pins.map((p) => ({ p, far: Math.abs(p.at - hover) / end * wide })).filter((x) => x.far < 9).sort((a, b) => a.far - b.far)[0]?.p;
+  const shown = open === null ? undefined : pins.find((p) => p.list.some((m) => m.id === open));
+  useEffect(() => { if (open === null) return; const out = (e: Event) => { if (!(e.target as HTMLElement).closest('.pin-list, .pin')) setOpen(null); }, esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(null); }; list.current?.focus(); addEventListener('pointerdown', out); addEventListener('keydown', esc); return () => { removeEventListener('pointerdown', out); removeEventListener('keydown', esc); }; }, [open]);
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => {});
   keys.current = (e) => {
@@ -54,10 +73,15 @@ export function Timeline({ run, act: god, onBranch }: { run: RunStore; act: (a: 
       onKeyDown={(e) => { const d = { ArrowLeft: -30, ArrowRight: 30, PageDown: -360, PageUp: 360 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); seek(Math.max(0, Math.min(end, t + d))); } if (e.key === 'End') run.toLive(); if (e.key === 'Home') seek(0); }}>
       <div className="rail" style={{ background: sky }}><svg className="hills" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden><path d={hills} /></svg>
         <i className="ahead" style={{ transform: `scaleX(${1 - pct(t) / 100})` }} />
-        {run.marks.filter((m) => m.kind !== 'relation').slice(-240).map((m) => <i key={m.id} className={`mark ${m.kind}`} style={{ left: `${pct(m.t)}%` }} />)}</div>
+        {others.map((m) => <i key={m.id} className={`mark ${m.kind}`} style={{ left: `${pct(m.t)}%` }} />)}</div>
       <div className="days" aria-hidden>{days.map((d, i) => (days.length < 14 || i % Math.ceil(days.length / 10) === 0) && pct(d) < 95 && <span key={d} style={{ left: `${pct(d)}%` }}>{texts.day(i + 2)}</span>)}</div>
       <i className="head" style={{ left: `${pct(t)}%` }} />
-      {hover !== null && <div className="tip" style={{ left: `clamp(130px, ${pct(hover)}%, calc(100% - 130px))` }}><b>{texts.moment(dayOf(w, hover), clockOf(w, hover))}</b>{(mark || chapter) && <span>{mark ? mark.text : chapter!.title}</span>}</div>}
+      <div className="pins">{pins.map((p) => <button type="button" key={p.list[0]!.id} className="pin" data-on={p === shown || undefined} style={{ left: `${pct(p.at)}%` }} aria-expanded={p === shown} aria-label={`${l.yours(p.list.length)}, ${texts.moment(dayOf(w, p.at), clockOf(w, p.at))}`}
+        onPointerDown={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} onClick={() => { setOpen(p === shown ? null : p.list[0]!.id); setHover(null); }}>{p.list.length > 1 && <b>{p.list.length > 99 ? '99+' : p.list.length}</b>}</button>)}</div>
+      {shown && <div className="pin-list" ref={list} tabIndex={-1} role="dialog" aria-label={l.yours(shown.list.length)} style={{ left: `clamp(min(170px, 50%), ${pct(shown.at)}%, calc(100% - min(170px, 50%)))` }} onPointerDown={(e) => e.stopPropagation()} onPointerMove={(e) => { e.stopPropagation(); setHover(null); }} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }}>
+        <header><b>{l.yours(shown.list.length)}</b><button type="button" className="btn quiet icon tiny" aria-label={l.close} onClick={() => setOpen(null)}><X size={14} /></button></header>
+        <ul>{shown.list.map((m, i) => <li key={m.id}><button type="button" title={l.goThere} onClick={() => { setOpen(null); void run.goto(m.step); }}>{shown.list[i - 1]?.t !== m.t && <time>{texts.moment(dayOf(w, m.t), clockOf(w, m.t))}</time>}{says(m)}</button></li>)}</ul></div>}
+      {hover !== null && !shown && <div className="tip" style={{ left: `clamp(130px, ${pct(hover)}%, calc(100% - 130px))` }}><b>{texts.moment(dayOf(w, hover), clockOf(w, hover))}</b>{near && <ul>{near.list.slice(0, SHOWN).map((m) => <li key={m.id}>{says(m)}</li>)}{near.list.length > SHOWN && <li className="more">{l.more(near.list.length - SHOWN)}</li>}</ul>}{!near && (mark || chapter) && <span>{mark ? mark.text : chapter!.title}</span>}{near && mark && <span>{mark.text}</span>}</div>}
     </div>
   </div>;
 }

@@ -2,7 +2,8 @@
 import { aware, bodyName, bodyOf, burden, close, deadAt, doTo, helpless, holders, human, itemName, learn, letGo, lift, liftable, lockedIn, nerve, rouse, sicken, soothe, spoiled, stageOf, travel, visibleDead } from './body.ts';
 import { type Texts, texts } from './i18n/index.ts';
 import { speech, text, type Schema } from './llm.ts';
-import { type Item, MOVES, type MoveId, type Person, type Trap, type World, type WorldEvent, clamp, hurt, itemsOf, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
+import { doorsOf, setDoor, ways } from './doors.ts';
+import { type Item, MOVES, type MoveId, type Person, type Place, type Trap, type World, type WorldEvent, clamp, hurt, itemsOf, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
 
 export type Move = {
   /** What holds them back and whether they would hurt somebody now, settled before anything else. */ limit?: string; would_hurt?: 'yes' | 'no'; /** Settled before the choice of a weapon. */ would_kill?: 'yes' | 'no'; thought: string; action: string; words?: string; to?: string; quiet?: boolean; place?: string; item?: string; amount?: number; who?: string; with?: string; what?: string; minutes?: number;
@@ -37,8 +38,9 @@ export const canTalk = (w: World, p: Person) => others(w, p).length > 0 && (plac
 const code = (t: Texts, id: MoveId) => `${String(MOVES.indexOf(id) + 1).padStart(2, '0')} ${t.moves[id][0]}`;
 /** "04 give" in any language, or the bare id. */
 export const moveId = (action: string): MoveId | undefined => (/^\d/.test(action) ? MOVES[Number.parseInt(action, 10) - 1] : MOVES.find((m) => m === action));
-export const allMoves = (t: Texts) => MOVES.map((id) => `${code(t, id)}: ${t.moves[id][1]}`).join('\n');
 export const menu = (s: Schema) => [...new Set((s.anyOf as { properties: { action: { const: string } } }[]).map((o) => o.properties.action.const))].join(', ');
+/** Keys only matter where there is a lock. */
+export const allMoves = (t: Texts, w: World) => MOVES.filter((id) => (id !== 'lock' && id !== 'unlock') || w.places.some((o) => o.locked !== undefined)).map((id) => `${code(t, id)}: ${t.moves[id][1]}`).join('\n');
 
 export function legalMoves(w: World, p: Person, mute = false): Schema {
   const t = texts(w.language), here = place(w, p.placeId), label = (i: Item) => itemName(w, i, p);
@@ -52,7 +54,11 @@ export function legalMoves(w: World, p: Person, mute = false): Schema {
   const lately = p.memories.slice(-8), moved = near.filter((o) => lately.some((m) => m.text.includes(o.name)));
   const options: [MoveId, Record<string, unknown>][] = [];
   if (talk && awake.length) options.push(['say', { to: one([...awake.map((o) => o.name), t.everyone]), quiet: { type: 'boolean' } }]);
-  if (here?.exits.length && !p.bound && !lockedIn(p) && (!load || liftable(w, load, holders(w, load)))) options.push(['go', { place: one(here.exits.map((e) => place(w, e)?.name ?? '').filter(Boolean)) }]);
+  const next = here && !p.bound && !lockedIn(p) ? ways(w, here, p) : [], doors = doorsOf(w, p);
+  if (next.length && (!load || liftable(w, load, holders(w, load)))) options.push(['go', { place: one(next.map((o) => o.name)) }]);
+  const shut = doors.filter((o) => o.locked || (o === here && lockedIn(p))), unshut = doors.filter((o) => !o.locked);
+  if (shut.length) options.push(['unlock', { place: one(shut.map((o) => o.name)) }]);
+  if (unshut.length) options.push(['lock', { place: one(unshut.map((o) => o.name)) }]);
   if (seen.length) options.push(['take', { item: one(seen.map(label)), amount: whole(1, 20) }]);
   if (load) options.push(['drop', { item: one([called(w, p, load)]), amount: { const: 1 } }]);
   if (own.length && free) {
@@ -163,11 +169,25 @@ export function perform(w: World, p: Person, m: Move): Outcome {
   const find = (list: Item[]) => { const same = list.filter((i) => known(i) === m.item); if (same.length < 2) return same[0]; let n = random(w) * same.reduce((a, i) => a + i.qty, 0); return same.find((i) => (n -= i.qty) < 0) ?? same[0]; };
   const missing = () => { remember(p, w.t, mem.gone(m.item ?? ''), 1.5); log('action', e.gone(p.name, m.item ?? '')); return { events, minutes: 1 }; };
 
+  /** Everybody on both sides of a door hears the key. */
+  const turnKey = (o: Place, locks: boolean) => {
+    setDoor(w, o, locks ? 'locked' : 'open'); log('action', (locks ? e.locks : e.unlocks)(p.name, o.name), 1);
+    witness(w, p, (locks ? mem.locked : mem.unlocked)(p.name, o.name), 2); remember(p, w.t, (locks ? mem.youLocked : mem.youUnlocked)(o.name), 1.5);
+    if (o !== here) for (const x of present(w, o.id)) if (!x.sleeping) { remember(x, w.t, (locks ? mem.lockedOutside : mem.unlockedOutside)(o.name), 3); x.nextAt = Math.min(x.nextAt, w.t + 2); }
+  };
+
   switch (id) {
+    case 'unlock': case 'lock': {
+      const o = doorsOf(w, p).find((x) => x.name === m.place); if (!o) return { events, minutes: 1 };
+      turnKey(o, id === 'lock'); p.doing = (id === 'lock' ? doing.locking : doing.unlocking)(o.name); return { events, minutes: brief };
+    }
     case 'say': return { events, minutes: brief };
     case 'go': {
       const to = w.places.find((x) => x.name === m.place && here?.exits.includes(x.id));
       if (!to) return { events, minutes: 1 };
+      // Somebody may have locked the door in the meantime. Whoever has the key opens it on the way.
+      if (!ways(w, here!, p).includes(to)) { log('action', e.findsLocked(p.name, to.name)); remember(p, w.t, mem.foundLocked(to.name), 2); return { events, minutes: brief }; }
+      for (const o of [here!, to]) if (o.locked) turnKey(o, false);
       const load = burden(w, p), team = load ? holders(w, load) : [p], what = load && called(w, p, load), skip = [...team, ...(load ? [load] : [])].map((x) => x.id);
       if (load && !liftable(w, load, team)) return { events, minutes: 1 };
       witness(w, p, (o) => (load ? mem.carriedOff(p.name, called(w, o, load), to.name) : mem.left(p.name, to.name)), load ? 3 : 0.5, skip);

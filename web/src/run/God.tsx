@@ -1,15 +1,14 @@
-import { CloudLightning, PackagePlus, Send, SlidersHorizontal, UserPlus } from 'lucide-react';
+import { CloudLightning, DoorOpen, PackagePlus, Send, SlidersHorizontal, UserPlus } from 'lucide-react';
 import { useState } from 'react';
-import type { Intervention } from '../../../server/src/god.ts';
 import { ModelUrl } from '../../../server/src/build.ts';
 import { PACES, type World } from '../../../server/src/world.ts';
 import { useT } from '../i18n/index.tsx';
-import { api } from '../api.ts';
+import { type Act, api } from '../api.ts';
 import { Segments, useAct } from '../ui/ui.tsx';
 import { GiveItem } from './PersonPanel.tsx';
+import { Rooms } from './Rooms.tsx';
 
-type Act = (a: Intervention, done?: string) => Promise<boolean>;
-type Tab = 'event' | 'item' | 'person' | 'rules';
+type Tab = 'item' | 'person' | 'room' | 'rules';
 
 export function RulesForm({ rules, onChange }: { rules: World['rules']; onChange: (r: Partial<World['rules']>) => void }) {
   const t = useT().rules;
@@ -51,12 +50,14 @@ export function God({ w, act, id, modelUrl, onModel, resume, onResume }: { w: Wo
       <div className="row"><input required className="field small grow" placeholder={ui.editor.name} aria-label={ui.editor.name} maxLength={24} value={n.name} onChange={(e) => setN({ ...n, name: e.target.value })} /><input required className="field small num" type="number" min={18} max={110} aria-label={ui.editor.age} value={n.age} onChange={(e) => setN({ ...n, age: Number(e.target.value) })} />{Places}</div>
       <input required className="field small" placeholder={t.role} aria-label={ui.editor.role} maxLength={80} value={n.role} onChange={(e) => setN({ ...n, role: e.target.value })} /><input required className="field small" placeholder={t.character} aria-label={ui.editor.character} maxLength={400} value={n.character} onChange={(e) => setN({ ...n, character: e.target.value })} />
       <input required className="field small" placeholder={t.goal} aria-label={ui.editor.goal} maxLength={300} value={n.goal} onChange={(e) => setN({ ...n, goal: e.target.value })} /><input className="field small" placeholder={t.limits} aria-label={ui.editor.limits} maxLength={400} value={n.limits} onChange={(e) => setN({ ...n, limits: e.target.value })} /><div className="row"><input className="field small grow" placeholder={ui.editor.secret} aria-label={ui.editor.secret} maxLength={300} value={n.secret} onChange={(e) => setN({ ...n, secret: e.target.value })} /><button type="submit" className="btn small">{t.letIn}</button></div></form>}
+    {tab === 'room' && <Rooms w={w} act={act} onDone={() => setTab(null)} />}
     {tab === 'rules' && <div className="god-more"><h3>{ui.rules.title}</h3><RulesForm rules={w.rules} onChange={(r) => void act({ type: 'rules', ...r })} /><Resume id={id} on={resume} onSaved={onResume} /><OwnModel key={id} id={id} url={modelUrl} onSaved={onModel} /></div>}
     <form className="god-bar" onSubmit={async (e) => { e.preventDefault(); if (!text.trim() || busy) return; setBusy(true); if (await act({ type: 'event', text: text.trim() })) setText(''); setBusy(false); }}>
       <CloudLightning size={18} aria-hidden /><input placeholder={t.placeholder} aria-label={t.label} maxLength={600} value={text} disabled={busy} onChange={(e) => setText(e.target.value)} />
       <button type="submit" className="btn primary small" aria-label={t.send} disabled={!text.trim() || busy}><Send size={16} className="only-small" /><span>{busy ? t.sending : t.send}</span></button>
       <button type="button" className="btn quiet icon" aria-pressed={tab === 'item'} title={t.addItem} aria-label={t.addItem} onClick={() => toggle('item')}><PackagePlus size={18} /></button>
       <button type="button" className="btn quiet icon" aria-pressed={tab === 'person'} title={t.addPerson} aria-label={t.addPerson} onClick={() => toggle('person')}><UserPlus size={18} /></button>
+      <button type="button" className="btn quiet icon" aria-pressed={tab === 'room'} title={ui.room.title} aria-label={ui.room.title} onClick={() => toggle('room')}><DoorOpen size={18} /></button>
       <button type="button" className="btn quiet icon" aria-pressed={tab === 'rules'} title={t.rules} aria-label={t.rules} onClick={() => toggle('rules')}><SlidersHorizontal size={18} /></button>
     </form></div>;
 }

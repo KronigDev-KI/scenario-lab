@@ -1,3 +1,4 @@
+import { Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { StoredEvent } from '../../../server/src/db.ts';
 import type { World } from '../../../server/src/world.ts';
@@ -24,8 +25,10 @@ export function StageView({ world, events = [], selected = null, onSelect, think
         for (const a of people.sort((p, q) => q.y - p.y)) { const w = (tags.current.get(a.id)?.lastElementChild as HTMLElement | null)?.textContent!.length! * 7 + 20 || 60; for (let hit; (hit = taken.find((o) => Math.abs(o.x - a.x) < (o.w + w) / 2 && Math.abs(o.y - a.y) < 20));) a.y = hit.y - 20.5; taken.push({ x: a.x, y: a.y, w }); }
         // The name of a place looks for a free spot on its own floor. Anywhere else it would name the wrong place, so it hides.
         for (const a of places) {
-          const small = innerWidth <= 560, w = (tags.current.get(a.id)?.textContent?.length ?? 8) * (small ? 6.4 : 7.8), free = a.spots.find((s) => !taken.some((o) => Math.abs(o.x - s.x) < (o.w + w) / 2 && s.y + 9 > o.y - 21 && s.y - 9 < o.y));
-          if (!free) a.visible = false; else if (a.visible) { a.x = free.x; a.y = free.y; taken.push({ x: a.x, y: a.y + 10, w }); }
+          const small = innerWidth <= 560, el = tags.current.get(a.id), w = (el?.textContent?.length ?? 8) * (small ? 6.4 : 7.8) + (el?.querySelector('svg') ? 16 : 0), clear = (w: number) => a.spots.find((s) => !taken.some((o) => Math.abs(o.x - s.x) < (o.w + w) / 2 && s.y + 9 > o.y - 21 && s.y - 9 < o.y));
+          // Where the name finds no room, the lock alone still shows that nobody gets in.
+          const full = clear(w), free = full ?? (el?.querySelector('svg') ? clear(18) : undefined); el?.classList.toggle('short', !full && !!free);
+          if (!free) a.visible = false; else if (a.visible) { a.x = free.x; a.y = free.y; taken.push({ x: a.x, y: a.y + 10, w: full ? w : 18 }); }
         }
         for (const a of [...people, ...places]) { const el = tags.current.get(a.id); if (el) { el.style.transform = `translate(${a.x.toFixed(1)}px, ${a.y.toFixed(1)}px)`; el.style.visibility = a.visible ? 'visible' : 'hidden'; } }
       }, interactive);
@@ -59,7 +62,7 @@ export function StageView({ world, events = [], selected = null, onSelect, think
     <div className="stage" ref={host}>
       {failed && <p className="stage-off">{t.stage.noWebgl}</p>}
       {labels && !failed && <div className="tags">
-        {world.places.map((p) => <span key={p.id} ref={tag(p.id)} className="tag"><i className="place-name">{p.name}</i></span>)}
+        {world.places.map((p) => <span key={p.id} ref={tag(p.id)} className="tag"><i className="place-name" title={p.locked ? t.lock.locked : undefined}>{p.locked && <Lock size={12} aria-label={t.lock.locked} />}{p.name}</i></span>)}
         {world.people.map((p) => { const b = bubbles.find((x) => x.actor === p.id); return (
           <span key={p.id} ref={tag(p.id)} className="tag" style={{ '--c': personColor(p.color), zIndex: b ? 5 : p.id === selected ? 4 : 2 } as React.CSSProperties}>
             {b && <q key={b.id} className={`bubble ${b.kind}`}>{b.kind === 'fight' ? t.stage.attacks : b.text.length > 150 ? `${b.text.slice(0, 147)} …` : b.text}</q>}

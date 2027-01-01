@@ -4,6 +4,7 @@ import path from 'node:path';
 import { bodyLook } from './body.ts';
 import { root } from './config.ts';
 import type { Store } from './db.ts';
+import { shutIn } from './doors.ts';
 import { apply } from './delta.ts';
 import { UserError } from './errors.ts';
 import { clockOf, dayOf, type World } from './world.ts';
@@ -17,7 +18,7 @@ export const exportName = (title: string) => `${title.replace(/[\\/:*?"<>|\p{Cc}
 /** What holds somebody back, or what has become of their body. Only there when there is something to say. */
 function states(w: World, p: World['people'][number]) {
   if (!p.alive) return { body: bodyLook(w, p) };
-  const list = [...(p.bound ? ['bound'] : []), ...(p.locked === p.placeId ? ['locked_in'] : []), ...((p.out ?? 0) > w.t ? ['unconscious'] : []), ...(p.ill?.some((i) => i.from <= w.t && i.until > w.t) ? ['ill'] : [])];
+  const list = [...(p.bound ? ['bound'] : []), ...(shutIn(w, p) ? ['locked_in'] : []), ...((p.out ?? 0) > w.t ? ['unconscious'] : []), ...(p.ill?.some((i) => i.from <= w.t && i.until > w.t) ? ['ill'] : [])];
   return list.length ? { state: list } : {};
 }
 

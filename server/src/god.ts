@@ -2,14 +2,18 @@
 import { z } from 'zod';
 import { loosened } from './actions.ts';
 import { letGo, restore, rouse } from './body.ts';
+import { keysOf, type KeySpot, opensBy, putKey, setDoor, shutIn } from './doors.ts';
 import { UserError } from './errors.ts';
 import { texts } from './i18n/index.ts';
-import { happen } from './mind.ts';
+import { SIDES } from './map.ts';
+import { addPlace, happen, inventPlace, MOST_PLACES } from './mind.ts';
 import type { Sim } from './sim.ts';
-import { ITEM_KINDS, PACES, type WorldEvent, clamp, hurt, newId, person, place, present, relate, remember } from './world.ts';
+import { GROUNDS, ITEM_KINDS, living, PACES, type Place, type WorldEvent, clamp, hurt, newId, person, place, present, relate, remember } from './world.ts';
 
 const s = (max: number) => z.string().trim().min(1).max(max);
 const pct = z.number().min(0).max(100);
+/** Where the key to a place is. `null`: there is none. */
+const Key = z.object({ person: z.string().optional(), place: z.string().optional(), hidden: z.boolean().optional() }).refine((k) => !!k.person !== !!k.place).nullable();
 export const Intervention = z.discriminatedUnion('type', [
   z.object({ type: z.literal('event'), text: s(600) }),
   z.object({ type: z.literal('whisper'), person: z.string(), text: s(400) }),
@@ -22,14 +26,30 @@ export const Intervention = z.discriminatedUnion('type', [
   z.object({ type: z.literal('removeItem'), item: z.string() }),
   z.object({ type: z.literal('relation'), from: z.string(), to: z.string(), value: z.number().min(-100).max(100), note: z.string().trim().max(200) }),
   z.object({ type: z.literal('arrive'), name: s(24), age: z.number().int().min(18).max(110), role: s(80), character: s(400), goal: s(300), secret: z.string().trim().max(300), limits: z.string().trim().max(400).optional(), placeId: z.string() }),
+  z.object({ type: z.literal('place'), text: s(600), name: s(40).optional(), ground: z.enum(GROUNDS).optional(), indoor: z.boolean().optional(), size: z.number().int().min(1).max(3).optional(), exits: z.array(z.string()).min(1).max(MOST_PLACES), side: z.enum(SIDES).optional(), /** Nobody wonders about it. */ always: z.boolean(), /** Locked from the start. */ lock: z.object({ key: Key }).optional() }),
+  z.object({ type: z.literal('lock'), place: z.string(), locked: z.boolean(), /** Left out, the key stays where it is. */ key: Key.optional() }),
   z.object({ type: z.literal('rules'), needs: z.boolean().optional(), death: z.boolean().optional(), director: z.union([z.literal(0), z.literal(1), z.literal(2)]).optional(), pace: z.enum(PACES).optional(), hungerFactor: z.number().min(0.25).max(4).optional(), endDay: z.number().int().min(1).max(365).nullable().optional() }),
 ]);
 export type Intervention = z.infer<typeof Intervention>;
 
-export const intervene = (sim: Sim, a: Intervention) => sim.change(async (w, signal) => {
-  const events: WorldEvent[] = [], { event: e, memory: mem, doing, newcomer } = texts(w.language);
+/** What the user hears back beyond "done". */
+export type Reply = { /** The new place did not fit on the side they wished for. */ elsewhere?: true };
+
+export const intervene = (sim: Sim, a: Intervention) => sim.change<Reply>(async (w, signal) => {
+  const events: WorldEvent[] = [], { event: e, memory: mem, doing, newcomer, god: g } = texts(w.language), result: Reply = {};
+  const somewhere = (id: string) => { const o = place(w, id); if (!o) throw new UserError('no_place'); return o; };
+  const keyText = (o: Place) => { const k = keysOf(w, o)[0]; return !k ? g.noKey : k.ownerId ? g.keyWith(person(w, k.ownerId)?.name ?? '') : g.keyAt(place(w, k.placeId)?.name ?? '', !!k.hiddenBy); };
+  const setLock = (o: Place, locked: boolean, key?: KeySpot | null) => {
+    const had = keysOf(w, o).map((k) => ({ name: k.name, p: person(w, k.ownerId) }));
+    if (key === null) w.items = w.items.filter((i) => i.opens !== o.id);
+    // The dead hold nothing: what they are given lies beside them.
+    if (key) { const p = key.person ? need(key.person) : null; if (key.place) somewhere(key.place); const k = putKey(w, o, p && !p.alive ? { place: p.placeId } : key); if (p?.alive && !had.some((x) => x.p === p)) remember(p, w.t, mem.received(k.name), 3); }
+    if (key !== undefined) for (const { name, p } of had) if (p?.alive && !keysOf(w, o).some((k) => k.ownerId === p.id)) remember(p, w.t, mem.taken(name), 3);
+    // An open door without a key has no lock worth speaking of.
+    setDoor(w, o, locked ? 'locked' : keysOf(w, o).length ? 'open' : 'broken');
+  };
   const need = (id: string) => { const p = person(w, id); if (!p) throw new UserError('no_person'); return p; };
-  const note = (text: string, actorId: string | null = null, placeId: string | null = null, weight = 1) => events.push({ t: w.t, kind: 'god', placeId, actorId, targetId: null, text, weight });
+  const note = (text: string, actorId: string | null = null, placeId: string | null = null, weight = 1, more: Partial<WorldEvent> = {}) => events.push({ t: w.t, kind: 'god', placeId, actorId, targetId: null, text, weight, ...more });
   const awake = (p: ReturnType<typeof need>) => { if (p.alive && rouse(w, p)) p.nextAt = Math.min(p.nextAt, w.t + 1); };
   switch (a.type) {
     case 'event': events.push(...await happen(w, a.text, 'god', signal)); break;
@@ -37,36 +57,63 @@ export const intervene = (sim: Sim, a: Intervention) => sim.change(async (w, sig
     case 'memory': { const p = need(a.person); remember(p, w.t, a.text, 4); note(e.newMemory(p.name, a.text), p.id, p.placeId); break; }
     case 'forget': { const p = need(a.person); p.memories = p.memories.filter((m) => !(m.t === a.t && m.text === a.text)); note(e.forgets(p.name, a.text), p.id, p.placeId); break; }
     case 'person': {
-      const p = need(a.person);
-      for (const k of ['hunger', 'thirst', 'fatigue', 'stress'] as const) if (a[k] !== undefined) p.needs[k] = a[k];
-      if (a.health !== undefined && p.alive) p.health = clamp(a.health, 1, 100);
-      for (const k of ['character', 'goal', 'secret', 'limits'] as const) if (a[k] !== undefined) p[k] = a[k];
-      if (a.free && p.alive) { delete p.bound; delete p.locked; delete p.out; delete p.carriedBy; awake(p); }
+      const p = need(a.person), did: string[] = [], from = place(w, p.placeId);
+      if (a.health !== undefined && p.alive) { did.push(g.level(g.fields.health, Math.round(p.health), Math.round(clamp(a.health, 1, 100)))); p.health = clamp(a.health, 1, 100); }
+      for (const k of ['hunger', 'thirst', 'fatigue', 'stress'] as const) if (a[k] !== undefined) { did.push(g.level(g.fields[k], Math.round(p.needs[k]), Math.round(a[k]))); p.needs[k] = a[k]; }
+      for (const k of ['character', 'goal', 'secret', 'limits'] as const) if (a[k] !== undefined) { did.push(g.text(g.fields[k], a[k])); p[k] = a[k]; }
+      if (a.free && p.alive) { did.push(g.freed); if (from?.locked && shutIn(w, p)) { setDoor(w, from, 'open'); did.push(g.opened(from.name)); } delete p.bound; delete p.locked; delete p.out; delete p.carriedBy; awake(p); }
       if (a.placeId && a.placeId !== p.placeId) {
-        const to = place(w, a.placeId); if (!to) throw new UserError('no_place');
+        const to = somewhere(a.placeId); did.push(g.moved(from?.name ?? '', to.name));
         letGo(w, p); delete p.carriedBy; delete p.locked;
         p.placeId = to.id; remember(p, w.t, mem.moved(to.name), 4); awake(p);
         for (const o of present(w, to.id)) if (o !== p && !o.sleeping) remember(o, w.t, mem.appeared(p.name, to.name), 3);
       }
-      note(e.changed(p.name), p.id, p.placeId); break;
+      // Numbers that were only set are no story.
+      if (did.length) note(e.changed(p.name, did.join(', ')), p.id, p.placeId, a.placeId || a.free ? 1 : 0); break;
     }
-    case 'kill': { const p = need(a.person); const { death } = w.rules; w.rules.death = true; events.push(...hurt(w, p, 1000, a.cause)); w.rules.death = death; break; }
+    case 'kill': { const p = need(a.person); if (!p.alive) throw new UserError('is_dead', { name: p.name }); note(g.kills(p.name, a.cause), p.id, p.placeId, 0); const { death } = w.rules; w.rules.death = true; events.push(...hurt(w, p, 1000, a.cause)); w.rules.death = death; break; }
     case 'revive': { const p = need(a.person); if (p.alive) throw new UserError('still_alive', { name: p.name }); restore(w, p); Object.assign(p, { alive: true, health: 60, sleeping: false, nextAt: w.t + 1, doing: doing.opensEyes, diedAt: undefined, cause: undefined }); p.needs = { hunger: 40, thirst: 40, fatigue: 30, stress: 70 }; remember(p, w.t, mem.revived, 5);
       for (const o of present(w, p.placeId)) if (o !== p) remember(o, w.t, mem.revivedOther(p.name), 5); note(e.returns(p.name), p.id, p.placeId, 3); break; }
-    case 'item': { const what = a.qty > 1 ? `${a.qty}× ${a.name}` : a.name, p = a.person ? need(a.person) : null, o = p ? null : place(w, a.placeId ?? null); if (!p && !o) throw new UserError('no_place'); w.items.push({ id: newId(w, 'i'), name: a.name, kind: a.kind, qty: a.qty, ownerId: p?.id ?? null, placeId: o?.id ?? null, hiddenBy: null });
+    case 'item': { const what = a.qty > 1 ? `${a.qty}× ${a.name}` : a.name, p = a.person ? need(a.person) : null, o = p ? null : place(w, a.placeId ?? null); if (!p && !o) throw new UserError('no_place'); const opens = opensBy(w, a.name); w.items.push({ id: newId(w, 'i'), name: a.name, kind: a.kind, qty: a.qty, ownerId: p?.id ?? null, placeId: o?.id ?? null, hiddenBy: null, ...(opens && { opens }) });
       if (p) remember(p, w.t, mem.received(what), 3); note(e.itemFor(what, (p ?? o)!.name), p?.id ?? null, o?.id ?? p?.placeId ?? null); break; }
-    case 'removeItem': { const i = w.items.find((x) => x.id === a.item); if (!i) throw new UserError('no_item'); w.items = w.items.filter((x) => x !== i); note(e.vanishes(i.name), null, i.placeId); break; }
-    case 'relation': { const p = need(a.from), o = need(a.to); const cur = p.relations[o.id]?.value ?? 0; relate(w, p, o, 0, a.note); p.relations[o.id]!.value = a.value; events.push({ t: w.t, kind: 'relation', placeId: p.placeId, actorId: p.id, targetId: o.id, text: a.note || e.relationSet, delta: Math.round(a.value - cur), weight: 1 }); break; }
+    case 'removeItem': { const i = w.items.find((x) => x.id === a.item); if (!i) throw new UserError('no_item'); const p = person(w, i.ownerId); w.items = w.items.filter((x) => x !== i); if (p?.alive) remember(p, w.t, mem.taken(i.name), 3); note(g.vanishes(i.qty > 1 ? `${i.qty}× ${i.name}` : i.name, (p ?? place(w, i.placeId))?.name ?? ''), p?.id ?? null, i.placeId ?? p?.placeId ?? null); break; }
+    case 'relation': { const p = need(a.from), o = need(a.to); const cur = p.relations[o.id]?.value ?? 0; relate(w, p, o, 0, a.note); p.relations[o.id]!.value = a.value; note(g.relation(p.name, o.name, Math.round(cur), Math.round(a.value), a.note), p.id, p.placeId, 0, { targetId: o.id, delta: Math.round(a.value - cur) }); break; }
     case 'arrive': {
-      const to = place(w, a.placeId); if (!to) throw new UserError('no_place');
+      const to = somewhere(a.placeId);
       if (w.people.some((p) => p.name === a.name)) throw new UserError('duplicate', { name: a.name });
       const id = newId(w, 'p');
       w.people.push({ id, name: a.name, age: a.age, role: a.role, character: a.character, goal: a.goal, secret: a.secret, ...(a.limits && { limits: a.limits }), voice: newcomer.voice, color: w.people.length, placeId: to.id, needs: { hunger: 25, thirst: 25, fatigue: 15, stress: 30 }, health: 100, alive: true, sleeping: false, nextAt: w.t + 1, doing: newcomer.doing, mood: newcomer.mood, plan: '', self: '', memories: [{ t: w.t, text: mem.arrived(to.name), weight: 3 }], relations: {}, reflectedAt: w.t, logFrom: 0, turn: 0, knows: {}, seen: {} });
       for (const o of present(w, to.id)) if (o.id !== id) { remember(o, w.t, mem.newcomer(a.name, a.role), 3); if (!o.sleeping) o.nextAt = Math.min(o.nextAt, w.t + 2); }
       note(e.arrives(a.name, to.name), id, to.id, 3); break;
     }
-    case 'rules': { const { type: _, ...r } = a; Object.assign(w.rules, r); note(e.rules, null, null, 0); break; }
+    case 'place': {
+      if (w.places.length >= MOST_PLACES) throw new UserError('places_full');
+      if (a.name && w.places.some((o) => o.name.toLowerCase() === a.name!.toLowerCase())) throw new UserError('duplicate', { name: a.name });
+      const next = [...new Set(a.exits)].map(somewhere), set = Object.fromEntries((['name', 'ground', 'indoor', 'size'] as const).flatMap((k) => (a[k] === undefined ? [] : [[k, a[k]]])));
+      const site = await inventPlace(w, a.text, set, next, a.always, signal), { place: o, there } = addPlace(w, site, next, a.side, set), beside = next.map((x) => x.name).join(', ');
+      if (!there) result.elsewhere = true;
+      if (a.lock) setLock(o, true, a.lock.key);
+      if (a.always) delete o.since;
+      if (a.always) for (const p of living(w)) remember(p, w.t, mem.knownPlace(o.name, beside, o.description), 2);
+      // Whoever is next to it sees it happen and thinks about it soon.
+      else for (const x of next) present(w, x.id).filter((p) => !p.sleeping).forEach((p, i) => { remember(p, w.t, `${mem.placeAppears(o.name, x.name)} ${site.notice ?? ''}`.trim(), 4); p.nextAt = Math.min(p.nextAt, w.t + 1 + i); });
+      note([g.newPlace(o.name, beside, a.always), ...(a.lock ? [g.locked(keyText(o))] : []), a.always ? o.description : site.notice ?? ''].filter(Boolean).join(' '), null, o.id, a.always ? 0 : 3); break;
+    }
+    case 'lock': {
+      const o = somewhere(a.place), was = !!o.locked; setLock(o, a.locked, a.key);
+      if (was !== a.locked) for (const p of present(w, o.id)) if (!p.sleeping) { remember(p, w.t, (a.locked ? mem.lockedOutside : mem.unlockedOutside)(o.name), 3); p.nextAt = Math.min(p.nextAt, w.t + 2); }
+      note(a.locked ? g.locks(o.name, keyText(o)) : g.unlocks(o.name, keysOf(w, o).length ? keyText(o) : ''), null, o.id); break;
+    }
+    case 'rules': {
+      const did: string[] = [], r = w.rules, on = (v: boolean) => (v ? g.on : g.off);
+      if (a.pace !== undefined && a.pace !== r.pace) did.push(g.level(g.rules.pace, g.paces[r.pace], g.paces[a.pace]));
+      if (a.director !== undefined && a.director !== r.director) did.push(g.level(g.rules.director, g.directors[r.director]!, g.directors[a.director]!));
+      for (const k of ['needs', 'death'] as const) if (a[k] !== undefined && a[k] !== r[k]) did.push(g.level(g.rules[k], on(r[k]), on(a[k])));
+      if (a.hungerFactor !== undefined && a.hungerFactor !== r.hungerFactor) did.push(g.level(g.rules.hungerFactor, r.hungerFactor, a.hungerFactor));
+      if (a.endDay !== undefined && a.endDay !== r.endDay) did.push(g.level(g.rules.endDay, r.endDay ?? g.never, a.endDay ?? g.never));
+      const { type: _, ...rest } = a; Object.assign(r, rest); if (did.length) note(g.ruled(did.join(', ')), null, null, 0); break;
+    }
   }
   loosened(w, null);
-  return { events };
+  return { events, result };
 });

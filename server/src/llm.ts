@@ -23,7 +23,10 @@ export function tidy(value: string): string {
 /** Sexual acts are never written out, whoever is talking. The prompts say so, and this holds where the model does it all the same. */
 const EXPLICIT = /(?<!\p{L})(?:penis|vagina|vulva|clitoris|klitoris|erektion|erection|ejakul\p{L}*|ejaculat\p{L}*|orgasm\p{L}*|sperma|semen|masturb\p{L}*|penetrier\p{L}*|brustwarze\p{L}*|nipples?|fickt|(?:dringt|stößt)\s(?:\p{L}+\s){0,3}?in (?:sie|ihn|ihr|ihm)(?!\p{L})|(?:thrusts|pushes|enters)\s(?:\p{L}+\s){0,2}?(?:into )?(?:her|him)(?=\s*(?:[.,;]|$|and\s))|(?:zum|reaches) (?:höhepunkt|climax)|(?:zwischen|between) (?:ihren?|seinen?|her|his) (?:beinen?|schenkeln?|legs|thighs)|(?:spreizt|spreads) (?:ihre|seine|her|his) (?:beine|schenkel|legs))(?!\p{L})/iu;
 export const decent = (v: string) => (EXPLICIT.test(v) ? v.split(/(?<=[.!?…])\s+/).filter((s) => !EXPLICIT.test(s)).join(' ') || '…' : v);
-const tidyAll = (v: unknown): unknown => (typeof v === 'string' ? tidy(decent(v)) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v);
+/** Now and then the model spells a whole German text without umlauts. Only sentences are touched, never a name that has to stay as it is. */
+const SPELT = /(?<!\p{L})(?:da|hin|vor|wo|ge)?(?:fuer|ueber|spaet|frueh|zurueck|hoer|moecht|koenn|muess|waehr|naechs|schluess|tuer|buero|kuech|fuehl|haelt|traeg|laeuf|gruen|groess|stoer|schoen|haend|waer)\p{L}*/iu, TWINS: Record<string, string> = { ae: 'ä', oe: 'ö', ue: 'ü', Ae: 'Ä', Oe: 'Ö', Ue: 'Ü' };
+export const umlauts = (s: string) => (s.length > 40 && SPELT.test(s) ? s.replace(/(?<![aeoqAEOQ])(?:[aou]e|[AOU]e)(?!l{2}|i|u|rst|\p{L}?(?!\p{L}))|(?<![aeoqAEOQ])(?:[ao]e|ue(?=r|n|l|h))(?=\p{L}(?!\p{L}))/gu, (x) => TWINS[x]!) : s);
+const tidyAll = (v: unknown): unknown => (typeof v === 'string' ? tidy(umlauts(decent(v))) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v);
 export type Schema = Record<string, unknown>;
 export type Ask = { system: string; user: string | string[]; schema: Schema; maxTokens?: number; temperature?: number; signal?: AbortSignal; /** Whose thinking this is. The same person of the same world keeps the same place in the cache of the server. */ seat?: string };
 

@@ -24,7 +24,7 @@ test('only possible moves are offered', () => {
 
 test('the prompt names exactly the moves the grammar allows', () => {
   for (const language of LANGUAGES) {
-    const w = build({ ...draft(), language }, 1), s = legalMoves(w, w.people[0]!), help = allMoves(texts(language));
+    const w = build({ ...draft(), language }, 1), s = legalMoves(w, w.people[0]!), help = allMoves(texts(language), w);
     for (const code of menu(s).split(', ')) assert.ok(help.includes(`${code}: `), `${language}: ${code}`);
   }
 });

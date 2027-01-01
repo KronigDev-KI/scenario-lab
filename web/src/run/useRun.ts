@@ -44,7 +44,7 @@ export function useRun(id: number) {
       else if (l && m.n === l.step + 1) {
         putLive({ step: m.n, state: apply(l.state, m.patch) as World, events: [...l.events, ...m.events].slice(-600) });
         setIndex((i) => (i.length === m.n ? [...i, m.t] : i));
-        const big = m.events.filter((e) => e.weight >= 2); if (big.length) setMarks((x) => [...x, ...big]);
+        const big = m.events.filter((e) => e.kind === 'god' || (e.weight >= 2 && e.kind !== 'relation')); if (big.length) setMarks((x) => [...x, ...big]);
       } else if (l && m.n > l.step + 1) void sync();
     };
     const sync = async () => { if (busy) return; busy = true; await load(); busy = false; if (closed) return; for (const m of waiting.splice(0)) if (m.type !== 'step' || m.n > (liveRef.current?.step ?? 0)) take(m); };

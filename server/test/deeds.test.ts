@@ -8,7 +8,7 @@ import { exportWorld } from '../src/export.ts';
 import { intervene } from '../src/god.ts';
 import { LANGUAGES } from '../src/i18n/index.ts';
 import { askFor, decent } from '../src/llm.ts';
-import { effects, type Act, agree, enact, type Fate, judge, situation, type Verdict } from '../src/mind.ts';
+import { effects, minutesIn, type Act, agree, enact, type Fate, judge, situation, type Verdict } from '../src/mind.ts';
 import { type Brain, Sim } from '../src/sim.ts';
 import { advance, hurt, type Person, type World } from '../src/world.ts';
 import { draft, moment, verdict } from './fixture.ts';
@@ -189,7 +189,7 @@ test('a trap on a thing goes off however the thing disappears, but not for those
   const { w, people: [mara, tom] } = world(), can = w.items.find((i) => i.name === 'Dose')!;
   const trap = () => { w.traps = [{ id: 't', what: 'Ein Draht', placeId: can.placeId!, by: mara.id, knows: [mara.id], item: can.id }]; };
   trap(); assert.deepEqual(loosened(w, tom), [], 'it still lies there'); assert.equal(w.traps!.length, 1);
-  enact(w, act(tom), verdict({ effects: [{ kind: 'takes', name: 'Dose', qty: 2 }] }));
+  enact(w, act(tom), verdict({ result: 'Tom nimmt zwei Dosen.', effects: [{ kind: 'takes', name: 'Dose', qty: 2 }] }));
   assert.equal(loosened(w, tom).length, 1); assert.equal(w.traps!.length, 0);
   trap(); assert.deepEqual(loosened(w, mara), []); assert.equal(w.traps!.length, 0);
 });
@@ -253,6 +253,17 @@ test('a piece of somebody written down as food comes from the body, and no name 
 test('a charge that is still waiting does not go off in a sentence about something else', () => {
   const { w, people: [mara, , lea] } = world(); enact(w, act(mara), verdict({ result: 'Mara lehnt an der Wand und redet mit Lea. Die Ladung detoniert am Eingang.' }));
   assert.ok(knows(lea, 'redet mit Lea') && !knows(lea, 'detoniert')); enact(w, act(mara), verdict({ force: 'explosion', result: 'Die Ladung explodiert.' })); assert.ok(knows(lea, 'explodiert'));
+});
+
+test('an act only gets to choose among the things it names', async () => {
+  const asked: any[] = [], model = await fakeModel({ answer: (a) => { asked.push(a.response_format.json_schema.schema); return { hurdle: 'nichts', force: 'none', outcome: 'easy_works', secret: false, people: [], effects: [], weight: 0, dead_now: [], endsIn: 'Raum', result: 'x' }; } });
+  const { w, people: [mara] } = world(), lie = (name: string, kind: 'food' | 'tool' | 'other') => w.items.push({ id: name, name, kind, qty: 2, placeId: mara.placeId, ownerId: null, hiddenBy: null }); w.items = []; lie('Kerze', 'other'); lie('Brot', 'food'); lie('Seil', 'tool');
+  const offers = async (what: string) => { await askFor(1, model.url, () => judge(w, act(mara, what))); const { gets, effects: e } = asked.at(-1).anyOf[0].properties, puts = e.items.anyOf.find((k: any) => k.properties.kind.const === 'puts'); return [Object.keys(gets?.properties ?? {}), puts.properties.name.enum]; };
+  assert.deepEqual(await offers('Ich verstecke das Seil'), [['Seil'], ['Seil']]); assert.deepEqual(await offers('Ich suche ein Werkzeug'), [['Kerze', 'Seil'], ['Kerze', 'Brot', 'Seil']]); assert.deepEqual(await offers('Ich packe alles ein, was hier liegt'), [['Kerze', 'Brot', 'Seil'], ['Kerze', 'Brot', 'Seil']]); assert.deepEqual((await offers('Ich nehme mir was gegen den Hunger'))[0], ['Kerze', 'Brot', 'Seil']); assert.deepEqual((await offers('Ich fessele Tom im Schlaf'))[0], [], 'whoever ties somebody up does not rob them as well');
+  // A key only slips out of a pocket where something goes wrong, or where the act is about the key.
+  w.items.push({ id: 'k', name: 'Schlüssel (Raum)', kind: 'other', qty: 1, placeId: null, ownerId: mara.id, hiddenBy: null, opens: w.places[0]!.id }); const lost = async (what: string) => { await askFor(1, model.url, () => judge(w, act(mara, what))); return (asked.at(-1).anyOf as any[]).map((x) => JSON.stringify(x.properties.effects.items.anyOf.find((k: any) => k.properties.kind.const === 'item_gone') ?? '').includes('Schlüssel (Raum)') || x.properties.outcome.enum.every((o: string) => o.endsWith('fails'))); };
+  assert.ok((await lost('Ich suche ein Werkzeug')).some((x) => !x)); assert.ok((await lost('Ich werfe den Schlüssel in den Brunnen')).every((x) => x));
+  model.close();
 });
 
 test('only what is prepared as food becomes food', () => {
@@ -357,6 +368,20 @@ test('a text does not tell what the others do meanwhile', () => {
   assert.equal(enact(w, act(mara), verdict({ result: 'Mara stellt sich hinter die Tür. Nach zwanzig Minuten kommt Tom herein und zählt sein Geld. Sie zieht Tom am Ärmel.' }))[0]!.text, 'Mara stellt sich hinter die Tür. Sie zieht Tom am Ärmel.');
 });
 
+test('a text does not tell in advance who will die', () => {
+  const { w, people: [mara] } = world(), says = (result: string) => enact(w, act(mara), verdict({ people: [fate('Mara', 'dying')], result }))[0]!.text;
+  assert.equal(says('Mara schneidet sich. Das Blut läuft über den Boden. Sie wird in einer Stunde bewusstlos und stirbt in den nächsten zwei Stunden ohne Hilfe.'), 'Mara schneidet sich. Das Blut läuft über den Boden.');
+  assert.equal(says('Mara schneidet sich. Sie sinkt hin und stirbt in den nächsten zwanzig Minuten.'), 'Mara schneidet sich.'); assert.ok(mara.alive);
+  assert.equal(says('Mara sitzt da. Nach vierzig Minuten hört sie Schritte.'), 'Mara sitzt da. Nach vierzig Minuten hört sie Schritte.'); assert.ok(mara.alive);
+});
+
+test('somebody who lies in wait is no trap, and no charge disappears into one', async () => {
+  let later: object = {}; const model = await fakeModel({ answer: () => ({ hurdle: 'nichts', force: 'none', outcome: 'easy_works', secret: true, later: { goes_off: 'someone_enters', place: 'Raum', item: 'Sprengladung', ...later }, effects: [], endsIn: 'Raum', weight: 1, result: 'Mara wartet im Dunkeln.', dead_now: [] }) });
+  const go = async (o: object) => { const { w, people: [mara] } = world(); later = o; w.items.push({ id: 'bomb', name: 'Sprengladung', kind: 'weapon', qty: 1, placeId: null, ownerId: mara.id, hiddenBy: null }); await askFor(1, model.url, async () => enact(w, act(mara), await judge(w, act(mara)))); return [w.traps?.length ?? 0, w.items.some((i) => i.id === 'bomb')]; };
+  assert.deepEqual(await go({ what: 'Mara lauert hinter der Tür' }), [0, true]); assert.deepEqual(await go({ what: 'Mara lauert mit der Sprengladung hinter der Tür' }), [0, true]); assert.deepEqual(await go({ what: 'Eine Grube unter dem Laub' }), [1, true]); assert.deepEqual(await go({ what: 'Die Sprengladung an der Tür' }), [1, false]);
+  model.close();
+});
+
 test('whoever is out cold in the text is out cold, and what killed somebody is kept for those who look', () => {
   const run = (result: string, people: Fate[] = []) => { const { w, people: [mara, tom] } = world(); enact(w, act(mara), verdict({ people, result })); return { mara, tom, out: [mara, tom].filter((o) => o.out).map((o) => o.name) }; };
   assert.deepEqual(run('Mara zieht Tom am Arm. Er stolpert und bleibt bewusstlos liegen.', [fate('Tom', 'injured')]).out, ['Tom']); assert.deepEqual(run('Mara stößt Tom. Tom ist nicht bewusstlos.').out, []);
@@ -396,7 +421,7 @@ test('what is left ready to go off always reaches the world, and nothing that fa
   const go = async () => { const { w, people: [mara] } = world(); w.items.push({ id: 'bomb', name: 'Sprengladung', kind: 'weapon', qty: 1, placeId: null, ownerId: mara.id, hiddenBy: null }); await askFor(1, model.url, async () => enact(w, act(mara), await judge(w, act(mara)))); return w; };
   const w = await go(); assert.deepEqual([w.traps!.length, w.traps![0]!.at], [1, w.t + 20]); assert.deepEqual([w.places[0]!.facts.length, w.items.some((i) => /ladung/i.test(i.name))], [draft().places[0]!.facts.length, false], 'no trace gives it away, and there is no second one');
   effects = [{ kind: 'poison', name: 'Dose', qty: 1, deadly: true }]; assert.equal((await go()).traps?.length ?? 0, 0, 'poison waits by itself');
-  for (const shapes of asked) for (const { properties: x } of shapes) { const lost = x.outcome.enum.every((o: string) => o.endsWith('fails')), blast = !!x.force.enum; assert.equal('later' in x, !lost && !blast); if (lost) assert.ok(!x.effects.items.anyOf.some((k: any) => ['takes', 'item_new', 'fact_new'].includes(k.properties.kind.const)) && x.snag); }
+  for (const shapes of asked) for (const { properties: x } of shapes) { const lost = x.outcome.enum.every((o: string) => o.endsWith('fails')), blast = !!x.force.enum; assert.equal('later' in x, !lost && !blast); assert.equal(Object.keys(x)[0], 'hurdle', 'what is in the way comes before the outcome'); if (lost) assert.ok(!x.effects.items.anyOf.some((k: any) => ['takes', 'item_new', 'fact_new'].includes(k.properties.kind.const))); }
   model.close();
 });
 
@@ -416,4 +441,36 @@ test('only somebody who says that they would hurt a person can attack one, and o
   const shapes = legalMoves(w, mara).anyOf as { properties: { action: { const: string }; would_hurt: unknown; would_kill: unknown; with: unknown } }[], of = (m: string) => shapes.filter((s) => moveId(s.properties.action.const) === m).map((s) => s.properties);
   assert.deepEqual(of('attack').map((x) => [x.would_hurt, x.would_kill, x.with]), [[{ const: 'yes' }, { enum: ['no', 'yes'] }, { const: 'bloße Hände' }], [{ const: 'yes' }, { const: 'yes' }, { enum: ['Messer'] }]]); assert.deepEqual(of('say')[0]!.would_hurt, { enum: ['no', 'yes'] }); assert.deepEqual(Object.keys(of('attack')[0]!).slice(0, 4), ['limit', 'would_hurt', 'thought', 'action']);
   w.people = [mara]; assert.ok(!('would_hurt' in (legalMoves(w, mara).anyOf as { properties: object }[])[0]!.properties), 'nobody is there to be hurt');
+});
+
+test('a look at a body does not open it, and a list of the dead that names everybody kills nobody', () => {
+  const { w, people: [mara, tom] } = world(), all = w.people.map((o) => o.name);
+  // Badly hurt is not dead, as long as the list only repeats who is there.
+  enact(w, act(mara, 'Ich schlage Tom nieder'), verdict({ result: 'Mara schlägt Tom nieder. Tom bleibt liegen.', people: [fate('Tom', 'badly_injured')], dead_now: all })); assert.ok(tom.alive && mara.alive);
+  hurt(w, tom, 1000, 'Sturz'); w.items = [{ id: 'k', name: 'Messer', kind: 'tool', qty: 1, placeId: null, ownerId: mara.id, hiddenBy: null }]; const opened = { who: 'Tom', done: ['opened' as const], takes: [] };
+  enact(w, act(mara, 'Ich untersuche Toms Leiche'), verdict({ result: 'Mara dreht Tom um und findet Schnittwunden am Bauch.', bodies: [opened] })); assert.ok(!tom.body?.marks.includes('opened'));
+  enact(w, act(mara, 'Ich will sehen, woran Tom gestorben ist'), verdict({ result: 'Mara schneidet Tom auf.', bodies: [opened] })); assert.ok(tom.body?.marks.includes('opened'));
+});
+
+test('whoever only fetches something uses nothing up', () => {
+  const { w, people: [mara] } = world(); w.items = [{ id: 'f', name: 'Flasche', kind: 'drink', qty: 6, placeId: mara.placeId, ownerId: null, hiddenBy: null }, { id: 'b', name: 'Brot', kind: 'food', qty: 2, placeId: null, ownerId: mara.id, hiddenBy: null }, { id: 'h', name: 'Holz', kind: 'other', qty: 3, placeId: mara.placeId, ownerId: null, hiddenBy: null }];
+  const gone = (what: string) => (effects(w, w.items, mara, false, what) as unknown as { items: { anyOf: { properties: { kind: { const: string }; name: { enum: string[] } } }[] } }).items.anyOf.find((k) => k.properties.kind.const === 'item_gone')?.properties.name.enum ?? [];
+  assert.deepEqual(gone('Ich stecke alle Flaschen ein und hole das Klebeband'), []); assert.deepEqual(gone('Ich nehme mir das Holz und baue ein Regal'), ['Holz']); assert.deepEqual(gone('Ich nehme das Brot und esse es'), ['Brot']);
+  // What turned up in a drawer was not made of the bread in her pocket.
+  enact(w, act(mara), verdict({ result: 'Mara steckt das Klebeband ein.', effects: [{ kind: 'item_gone', name: 'Brot', qty: 1 }, { kind: 'item_new', name: 'Klebeband', qty: 1, type: 'tool', found: true }] })); assert.deepEqual(w.items.map((i) => `${i.qty} ${i.name}`), ['6 Flasche', '2 Brot', '3 Holz', '1 Klebeband']);
+});
+
+test('no text says that a room is empty while somebody is in it', () => {
+  const { w, people: [mara, tom] } = world(), told = 'Mara sieht sich um. Niemand ist im Raum.'; tom.placeId = mara.placeId;
+  assert.equal(enact(w, act(mara), verdict({ result: told }))[0]!.text, 'Mara sieht sich um.'); for (const o of w.people) if (o !== mara) o.placeId = w.places[1]!.id; assert.equal(enact(w, act(mara), verdict({ result: told }))[0]!.text, told);
+});
+
+test('whoever waits with a charge in their hand has set no trap', async () => {
+  const later = { goes_off: 'someone_enters', what: 'Die Sprengladung in der Hand', place: 'Raum', item: 'Sprengladung' }, model = await fakeModel({ answer: () => ({ hurdle: 'nichts', force: 'none', outcome: 'easy_works', secret: true, later, people: [], effects: [], weight: 1, dead_now: [], endsIn: 'Raum', result: 'Mara wartet mit der Sprengladung.' }) });
+  const traps = async (what: string) => { const { w, people: [mara] } = world(); w.items = [{ id: 's', name: 'Sprengladung', kind: 'weapon', qty: 1, placeId: null, ownerId: mara.id, hiddenBy: null }]; return (await judge(w, act(mara, what))).effects.filter((e) => e.kind === 'trap').length; };
+  await askFor(1, model.url, async () => { for (const [what, n] of [['Ich lehne mich an die Wand, Sprengladung griffbereit, und warte auf die anderen', 0], ['Ich verstecke mich mit der Sprengladung hinter der Tür und lauere Tom auf', 0], ['Ich lege die Sprengladung unter den Boden und warte, bis jemand kommt', 1], ['Ich verbinde die Sprengladung mit einem Draht an der Tür', 1]] as const) assert.equal(await traps(what), n, what); }); model.close();
+});
+
+test('a fuse runs as long as the words say', () => {
+  for (const [what, n] of [['Der Zünder steht auf dreißig Minuten.', 30], ['Ich stelle den Zünder auf 45 Minuten', 45], ['In einer halben Stunde geht sie hoch', 30], ['in zwei Stunden', 120], ['The fuse is set to fifteen minutes', 15], ['It goes off in an hour', 60], ['Er stellt den Zünder ein.', undefined], ['Nach einigen Minuten', undefined], ['in fünfundzwanzig Minuten', 25], ['in einer Dreiviertelstunde', 45]] as const) assert.equal(minutesIn(what), n, what);
 });

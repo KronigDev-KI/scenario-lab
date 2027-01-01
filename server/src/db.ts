@@ -141,6 +141,15 @@ export class Store {
     if (o.minWeight) { p.push(o.minWeight); where += ` and weight >= $${p.length}`; }
     return (await this.rows<StoredEvent>(`select ${Store.ev} from events where ${where} order by id desc limit $3`, p)).reverse();
   }
+  /**
+   * What the timeline shows: everything the user changed, however long ago and however small, and the big moments of the last while.
+   * Before 0.4 a feeling the user had set was a `relation` event like any other, but the only one of its step, and a death they had wished for only had its cause.
+   */
+  async marks(runId: number, step: number): Promise<StoredEvent[]> {
+    const all = await this.rows<StoredEvent>(`select * from ((select ${Store.ev} from events e where run_id = $1 and step <= $2 and (kind = 'god' or (kind = 'relation' and not exists (select 1 from events o where o.run_id = $1 and o.step = e.step and o.id <> e.id)) or (kind = 'death' and text ~ 'plötzlicher Tod|sudden death'))) union (select ${Store.ev} from events where run_id = $1 and step <= $2 and kind not in ('god', 'relation') and weight >= 2 order by id desc limit 1000)) m order by id`, [runId, step]);
+    const mine = new Set(all.filter((m) => m.kind === 'god').map((m) => m.step));
+    return all.flatMap((m) => (m.kind === 'death' && !mine.has(m.step) && /plötzlicher Tod|sudden death/.test(m.text) ? [m, { ...m, kind: 'god' as const }] : [m]));
+  }
   between = (runId: number, t0: number, t1: number) => this.rows<StoredEvent>(`select ${Store.ev} from events where run_id = $1 and t > $2 and t <= $3 and kind <> 'thought' order by id`, [runId, t0, t1]);
   index = async (runId: number) => (await this.rows<{ t: number }>('select t from steps where run_id = $1 order by n', [runId])).map((r) => r.t);
   steps = (runId: number, from: number, to: number) => this.rows<{ n: number; t: number; patch: Patch | null }>('select n, t, patch from steps where run_id = $1 and n >= $2 and n <= $3 order by n', [runId, from, to]);

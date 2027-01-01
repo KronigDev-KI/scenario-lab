@@ -85,7 +85,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'DELETE drafts/:id': await store.deleteDraft(id); return { ok: true };
       case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = DraftSchema.parse(d.draft); const run = await store.createRun(draft.title, build(draft), draft.modelUrl); await (await sim(run)).start(); return { id: run }; }
       case 'GET runs': return (await Promise.all((await store.runs()).map(async (r) => ({ ...r, running: sims.has(r.id) ? (await sim(r.id)).status.running : false }))));
-      case 'GET runs/:id': { const s = await sim(id); return { run: { ...await store.run(id), modelUrl: s.modelUrl }, step: s.step, state: await store.stateAt(id, s.step), status: s.status, index: await store.index(id), chapters: await store.chapters(id), marks: await store.events(id, { step: s.step, minWeight: 2, limit: 1000 }) }; }
+      case 'GET runs/:id': { const s = await sim(id); return { run: { ...await store.run(id), modelUrl: s.modelUrl }, step: s.step, state: await store.stateAt(id, s.step), status: s.status, index: await store.index(id), chapters: await store.chapters(id), marks: await store.marks(id, s.step) }; }
       case 'PATCH runs/:id': { const b = await body(req, z.object({ title: z.string().trim().min(1).max(80).optional(), resume: z.boolean().optional() })); if (b.title) await store.rename(id, b.title); if (b.resume !== undefined) await store.setResume(id, b.resume); return { ok: true }; }
       case 'DELETE runs/:id': { const s = await sim(id); await s.close(); await store.deleteRun(id); sims.delete(id); return { ok: true }; }
       case 'PUT runs/:id/model': { const { url } = await body(req, z.object({ url: ModelUrl.nullable() })), s = await sim(id); await store.setModelUrl(id, url); await s.useModel(url); return { ok: true }; }
@@ -102,7 +102,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'POST runs/:id/play': { const b = await body(req, z.object({ hours: z.number().min(1).max(24 * 90).nullable().optional() })); const s = await sim(id); await s.start(b.hours ? s.world.t + b.hours * 60 : null); return s.status; }
       case 'POST runs/:id/pause': { const s = await sim(id); await s.pause(); return s.status; }
       case 'POST runs/:id/branch': { const b = await body(req, z.object({ step: z.number().int().min(0), title: z.string().trim().min(1).max(80) })); const n = await store.branch(id, b.step, b.title); if (!n) throw new UserError('no_step'); return { id: n }; }
-      case 'POST runs/:id/god': await intervene(await sim(id), await body(req, Intervention)); return { ok: true };
+      case 'POST runs/:id/god': return { ok: true, ...await intervene(await sim(id), await body(req, Intervention)) };
       case 'GET runs/:id/stream': {
         const s = await sim(id);
         res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-accel-buffering': 'no' });

@@ -4,11 +4,13 @@ import { aware, type Body, close, dread, letGo, nerve, type Part, rot, rouse } f
 import { type Language, texts } from './i18n/index.ts';
 import type { Setting } from './map.ts';
 
-export const PROPS = ['bed', 'table', 'chair', 'shelf', 'wardrobe', 'crate', 'barrel', 'lamp', 'stove', 'sink', 'toilet', 'sofa', 'campfire', 'tree', 'bush', 'rock', 'well', 'fence', 'boat', 'tent', 'machine', 'computer', 'door', 'altar', 'bar', 'car', 'plant', 'rug', 'palm', 'reeds', 'cave', 'wreck', 'debris', 'fireplace', 'window', 'bench', 'pool', 'statue', 'grave', 'stairs', 'pier'] as const;
+export const PROPS = ['bed', 'table', 'chair', 'shelf', 'wardrobe', 'crate', 'barrel', 'lamp', 'stove', 'sink', 'toilet', 'sofa', 'campfire', 'tree', 'bush', 'rock', 'well', 'fence', 'boat', 'tent', 'machine', 'computer', 'door', 'altar', 'bar', 'car', 'plant', 'rug', 'palm', 'reeds', 'cave', 'wreck', 'debris', 'fireplace', 'window', 'bench', 'pool', 'statue', 'grave', 'stairs', 'pier', 'bathtub'] as const;
+/** What the model may choose from. A steel door only stands where a description speaks of one. */
+export const FURNITURE = PROPS.filter((p) => p !== 'door');
 export const GROUNDS = ['concrete', 'wood', 'tiles', 'metal', 'carpet', 'grass', 'sand', 'earth', 'water', 'snow', 'stone'] as const;
 export const ITEM_KINDS = ['food', 'drink', 'medicine', 'weapon', 'tool', 'other'] as const;
 /** Everything a person can do. The order gives each move its number in the prompt. */
-export const MOVES = ['say', 'go', 'take', 'give', 'drop', 'hide', 'eat', 'drink', 'sleep', 'search', 'attack', 'wake', 'treat', 'act', 'wait', 'carry'] as const;
+export const MOVES = ['say', 'go', 'take', 'give', 'drop', 'hide', 'eat', 'drink', 'sleep', 'search', 'attack', 'wake', 'treat', 'act', 'wait', 'carry', 'unlock', 'lock'] as const;
 export type MoveId = (typeof MOVES)[number];
 export const PACES = ['detailed', 'normal', 'fast'] as const;
 export type ItemKind = (typeof ITEM_KINDS)[number];
@@ -39,6 +41,10 @@ export type Person = {
 export type Place = {
   id: string; name: string; description: string; indoor: boolean; ground: (typeof GROUNDS)[number];
   x: number; y: number; w: number; h: number; props: string[]; exits: string[]; facts: string[]; talk: number; quietUntil: number;
+  /** Whether its door is locked right now. Missing where there is no lock. */
+  locked?: boolean;
+  /** When it came into a living world. Those who have not heard of it do not know it. */
+  since?: number;
 };
 export type Item = {
   id: string; name: string; kind: ItemKind; qty: number; placeId: string | null; ownerId: string | null; hiddenBy: string | null;
@@ -46,6 +52,8 @@ export type Item = {
   from?: string; part?: Part; state?: 'raw' | 'cooked' | 'smoked' | 'dried'; age?: number;
   /** Poison: it works when somebody eats or drinks this. `knows`: who knows of the poison or of where it comes from. */
   taint?: { harm: number; by: string | null; /** Who knows that it is poisoned. */ knows: string[] }; /** Who knows whose body it comes from. */ knows?: string[];
+  /** A key: the place it belongs to. */
+  opens?: string;
 };
 /** Something prepared that goes off later: at a moment, or when somebody enters a place or takes a thing. */
 export type Trap = { id: string; what: string; placeId: string; by: string | null; knows: string[]; at?: number; item?: string; /** What it is made of. */ made?: { name: string; kind: ItemKind }; /** A fire that is still burning. */ fire?: true };
@@ -169,7 +177,7 @@ export function transfer(w: World, item: Item, n: number, to: { ownerId?: string
   const dest = { ownerId: to.ownerId ?? null, placeId: to.placeId ?? null, hiddenBy: to.hiddenBy ?? null };
   const { id: _, qty: __, placeId: ___, ownerId: ____, hiddenBy: _____, ...rest } = item;
   // Only what is the same in every respect becomes one pile, so poison and origin never get lost or spread.
-  const same = w.items.find((i) => i !== item && i.name === item.name && i.kind === item.kind && i.from === item.from && i.state === item.state && i.age === item.age && String(i.knows) === String(item.knows) && !i.taint && !item.taint && i.ownerId === dest.ownerId && i.placeId === dest.placeId && i.hiddenBy === dest.hiddenBy);
+  const same = w.items.find((i) => i !== item && i.name === item.name && i.kind === item.kind && i.from === item.from && i.state === item.state && i.age === item.age && i.opens === item.opens && String(i.knows) === String(item.knows) && !i.taint && !item.taint && i.ownerId === dest.ownerId && i.placeId === dest.placeId && i.hiddenBy === dest.hiddenBy);
   if (same) same.qty += qty;
   else w.items.push({ ...structuredClone(rest), id: newId(w, 'i'), qty, ...dest });
   useUp(w, item, qty);

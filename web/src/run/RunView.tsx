@@ -1,8 +1,7 @@
 import { ArrowLeft, Download } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import type { Intervention } from '../../../server/src/god.ts';
 import { clockOf, dayOf } from '../../../server/src/world.ts';
-import { api, infoOf } from '../api.ts';
+import { type Act, api, infoOf } from '../api.ts';
 import { errorText, LanguageSwitch, useT } from '../i18n/index.tsx';
 import { Account } from '../Login.tsx';
 import { ModelBadge } from '../ModelBadge.tsx';
@@ -25,7 +24,7 @@ export function RunView({ id }: { id: number }) {
   const t = useT(), run = useRun(id), toast = useToast(), [tab, setTab] = useState<Tab>('feed'), [person, setPerson] = useState<string | null>(null), [title, setTitle] = useState('');
   useEffect(() => { setPerson(null); setTab('feed'); }, [id]);
   useEffect(() => { if (run.info) { setTitle(run.info.title); document.title = `${run.info.title} · ${t.brand}`; } return () => { document.title = t.brand; }; }, [run.info, t]);
-  const act = useCallback(async (a: Intervention, done?: string) => { const slow = setTimeout(() => toast(t.god.soon), 900); try { await api.god(id, a); if (done) toast(done); return true; } catch (e) { toast(errorText(t, infoOf(e)), true); return false; } finally { clearTimeout(slow); } }, [id, toast, t]);
+  const act = useCallback<Act>(async (a, done) => { const slow = setTimeout(() => toast(t.god.soon), 900); try { const r = await api.god(id, a); if (done) toast(done); return r; } catch (e) { toast(errorText(t, infoOf(e)), true); return null; } finally { clearTimeout(slow); } }, [id, toast, t]);
   useMood(run.look ? moodOf(run.look.state) : null);
   if (!run.look) return <div className="loading">{run.error ? <><p>{errorText(t, run.error)}</p><a className="btn" href="#/">{t.overview}</a></> : <p>{t.loading}</p>}</div>;
   const w = run.look.state, alive = w.people.filter((p) => p.alive).length;

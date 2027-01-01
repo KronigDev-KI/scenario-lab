@@ -1,5 +1,6 @@
 /** Turn a scenario draft into a running world. */
 import { z } from 'zod';
+import { putKey } from './doors.ts';
 import { LANGUAGES, texts } from './i18n/index.ts';
 import { layout, SETTINGS } from './map.ts';
 import { GROUNDS, ITEM_KINDS, PACES, PROPS, type World, connect, newId } from './world.ts';
@@ -11,7 +12,9 @@ export const DraftSchema = z.object({
   language: z.enum(LANGUAGES),
   title: s(80).min(1), premise: s(2000).min(1), tone: s(200), startMinute: z.number().int().min(0).max(1439), setting: z.enum(SETTINGS).optional(),
   rules: z.object({ needs: z.boolean(), death: z.boolean(), director: z.union([z.literal(0), z.literal(1), z.literal(2)]), pace: z.enum(PACES), hungerFactor: z.number().min(0.25).max(4), endDay: z.number().int().min(1).max(365).nullable() }),
-  places: z.array(z.object({ name: s(40).min(1), description: s(400), indoor: z.boolean(), ground: z.enum(GROUNDS), size: z.number().int().min(1).max(3), props: z.array(z.enum(PROPS)).max(16), exits: z.array(s(40)), facts: z.array(s(200)) })).min(1).max(16),
+  places: z.array(z.object({ name: s(40).min(1), description: s(400), indoor: z.boolean(), ground: z.enum(GROUNDS), size: z.number().int().min(1).max(3), props: z.array(z.enum(PROPS)).max(16), exits: z.array(s(40)), facts: z.array(s(200)),
+    /** Locked at the start. The key is with a person, at a place, or there is none. */
+    lock: z.object({ key: z.object({ person: s(24).optional(), place: s(40).optional(), hidden: z.boolean().optional() }).nullable() }).optional() })).min(1).max(16),
   people: z.array(z.object({ name: s(24).min(1), age: z.number().int().min(18).max(110), role: s(80), character: s(400), goal: s(300), secret: s(300), limits: s(400).optional(), voice: s(200), place: s(40) })).min(1).max(24),
   items: z.array(z.object({ name: s(40).min(1), kind: z.enum(ITEM_KINDS), qty: z.number().int().min(1).max(999), place: s(40), hidden: z.boolean() })).max(80),
   modelUrl: ModelUrl.optional(),
@@ -35,6 +38,10 @@ export function build(d: DraftInput, seed = Math.floor(Math.random() * 2 ** 31))
     needs: { hunger: 25, thirst: 25, fatigue: 15, stress: 30 }, health: 100, alive: true, sleeping: false, nextAt: 1 + (i % 5), ...texts(d.language).start, plan: '', self: '', memories: [], relations: {}, reflectedAt: 0, logFrom: 0, turn: 0, knows: {}, seen: {},
   }));
   for (const i of d.items) w.items.push({ id: newId(w, 'i'), name: i.name, kind: i.kind, qty: i.qty, placeId: at(i.place), ownerId: null, hiddenBy: i.hidden ? 'world' : null });
+  for (const p of d.places) if (p.lock) {
+    const o = w.places.find((x) => x.name === p.name)!, { key } = p.lock, holder = key?.person && w.people.find((x) => x.name === key.person); o.locked = true;
+    if (key) putKey(w, o, holder ? { person: holder.id } : { place: at(key.place ?? ''), hidden: key.hidden });
+  }
   for (const r of d.relations) { const a = w.people.find((p) => p.name === r.from), b = w.people.find((p) => p.name === r.to); if (a && b && a !== b) a.relations[b.id] = { value: r.value, note: r.note }; }
   return w;
 }

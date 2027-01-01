@@ -23,10 +23,10 @@ Each step stands on a line of its own:
 |---|---|
 | `n`, `t`, `day`, `clock` | Number and moment of the step |
 | `events` | Everything that happened, with names: `kind`, `actor`, `target`, `place`, `text` and `weight` from 0 to 3 for how much it matters |
-| `people` | Where everybody is after this step, what they do, their mood, health and needs from 0 to 100. The living have `state` if something holds them back: `bound`, `locked_in`, `unconscious`, `ill`. The dead have `body`, what one sees and smells of it |
+| `people` | Where everybody is after this step, what they do, their mood, health and needs from 0 to 100. The living have `state` if something holds them back: `bound`, `locked_in` (kept there by somebody, or behind a locked door without a key), `unconscious`, `ill`. The dead have `body`, what one sees and smells of it |
 | `change` | The exact difference to the state before |
 
-The kinds of events are `speech`, `thought`, `move`, `action`, `item`, `fight`, `death`, `sleep`, `relation` (with `delta`), `world` (a twist of the director), `god` (you stepped in) and `system`.
+The kinds of events are `speech`, `thought`, `move`, `action`, `item`, `fight`, `death`, `sleep`, `relation` (with `delta`), `world` (a twist of the director), `god` (you stepped in) and `system`. A `god` event says exactly what you changed, also where it was only a number. One that changes a feeling has `target` and `delta` too. In worlds from before version 0.4 that is a `relation` event which stands alone in its step.
 
 In a full state (`start`, `end` and whatever you compute from `change`) these keys are only there when they are needed:
 
@@ -38,6 +38,9 @@ In a full state (`start`, `end` and whatever you compute from `change`) these ke
 | Person | `knows`, `seen` | Which deaths they know of, and when they last saw whom |
 | Person | `how` | How somebody died, in the words of the act |
 | Person | `body` | For the dead: hours of decay, how the body lies, who knows where, what is still on it, what was done to it |
+| Place | `locked` | `true` while it is locked, `false` if it has a lock and is open. Without the key there is no lock |
+| Place | `since` | For a place that came into being during the world: the moment it did. People who were not there only know of it once they have heard of it |
+| Thing | `opens` | The key to the place with this id |
 | Thing | `from`, `part`, `state`, `age` | From whose body it is, which part, raw or cooked, how old |
 | Thing | `taint`, `knows` | Poison in it with those who know of it, and who knows whose body it comes from |
 | World | `traps` | What has been prepared and has not gone off yet |

@@ -10,7 +10,7 @@ const NAMED: [prop: string, words: RegExp, plural?: number][] = [
   ['door', /(?:stahl|eisen|metall|panzer|holz)?tür(?:en)?|(?:steel |iron |metal |wooden )?doors?/u], ['window', /fenster|windows?/u], ['bed', /betten|bett|pritschen?|matratzen?|beds?|bunks?|cots?|mattress(?:es)?/u],
   ['table', /\p{L}*tisch(?:en?)?|tables?|desks?/u], ['chair', /\p{L}*stuhl|\p{L}*stühlen?|hocker|chairs?|stools?|sitze/u], ['bench', /sitzb[aä]nke?|holzb[aä]nke?|bänken?|benches|bench/u], ['shelf', /\p{L}*regal(?:en?)?|shelf|shelves/u],
   ['wardrobe', /\p{L}*schrank|\p{L}*schränken?|spind(?:en?)?|wardrobes?|lockers?|cupboards?/u], ['crate', /\p{L}*kisten?|crates?/u], ['barrel', /\p{L}*fass|\p{L}*fässern?|barrels?/u], ['lamp', /\p{L}*lampen?|laternen?|lamps?|lanterns?|lights?/u],
-  ['fireplace', /kamin|fireplace|hearth/u], ['stove', /herd|\p{L}*ofen|stove|oven/u], ['sink', /waschbecken|spüle|sink/u], ['toilet', /toiletten?|toilets?/u], ['sofa', /sofas?|couch(?:es)?/u], ['campfire', /lagerfeuer|feuerstelle|campfire|fire pit/u],
+  ['fireplace', /kamin|fireplace|hearth/u], ['stove', /herd|\p{L}*ofen|stove|oven/u], ['sink', /waschbecken|spüle|sink/u], ['toilet', /toiletten?|toilets?/u], ['bathtub', /\p{L}*wannen?|(?:bath)?tubs?/u], ['sofa', /sofas?|couch(?:es)?/u], ['campfire', /lagerfeuer|feuerstelle|campfire|fire pit/u],
   ['palm', /palmen?|palm trees?/u, 3], ['tree', /\p{L}*bäumen?|\p{L}*baum|\p{L}*wald|dschungel|trees?|forest|jungle|woods/u, 4], ['bush', /büschen?|busch|sträuchern?|strauch|bush(?:es)?|shrubs?/u, 3], ['reeds', /schilf|hohe[ms]? gras|reeds|tall grass/u, 3],
   ['cave', /höhlen?|caves?/u], ['rock', /\p{L}*felsen|\p{L}*fels|felswand|steinen?|rocks?|boulders?|cliff/u, 3], ['wreck', /wracks?|\p{L}*rumpfs?|wreck(?:age)?|fuselage/u], ['debris', /trümmer\p{L}*|schutt|debris|rubble/u],
   ['well', /brunnen|(?:the|a|old|stone) well/u], ['fence', /\p{L}*zaun|\p{L}*zäunen?|fences?/u], ['boat', /\p{L}*boot(?:en?)?|kahn|boats?/u], ['pier', /bootssteg|steg|pier|jetty/u], ['tent', /zelt(?:en?)?|tents?/u], ['machine', /maschinen?|generator(?:en)?|machines?|generators?/u],
@@ -22,14 +22,14 @@ const NONE = /^(?:kein\p{L}*|ohne|no|without|weder|nor)$/u;
 const MATCH = NAMED.map(([prop, words, plural]) => ({ prop, plural: plural ?? 2, find: new RegExp(`(?<!\\p{L})(?:${words.source})(?!\\p{L})`, 'gu') }));
 const LIMIT = 14;
 /** What only stands under a roof. */
-export const HOUSEHOLD = new Set(['bed', 'wardrobe', 'sink', 'toilet', 'sofa', 'stove', 'door', 'rug', 'computer', 'shelf', 'window', 'fireplace', 'stairs']);
+export const HOUSEHOLD = new Set(['bed', 'wardrobe', 'sink', 'toilet', 'bathtub', 'sofa', 'stove', 'door', 'rug', 'computer', 'shelf', 'window', 'fireplace', 'stairs']);
 const OUTSIDE = new Set(['tree', 'palm', 'rock', 'cave', 'reeds', 'boat', 'pier']);
 
 const MOST: Record<string, number> = { well: 1, altar: 1, toilet: 1, stove: 1, bar: 1, campfire: 1, fireplace: 1, chair: 6, bed: 8, tree: 5, palm: 4, bush: 4, rock: 4, reeds: 4, grave: 5, crate: 4, barrel: 4, bench: 4, tent: 4, computer: 4, shelf: 3, window: 3, table: 3, machine: 3, fence: 4 };
 /** Rooms whose name says what they are for: what may stand there, and what has to. */
 const ROOMS: [name: RegExp, may: string, must: string][] = [
   [/küche|kombüse|kitchen|galley/, 'stove sink shelf table chair lamp window plant crate barrel bar wardrobe bench rug fireplace', 'stove sink shelf'],
-  [/(?<!schwimm)bad(?!\p{L}*strand)|dusch|toilette|wc|bath|shower|restroom|washroom/u, 'sink toilet shelf lamp window plant wardrobe bench', 'sink toilet'],
+  [/(?<!schwimm)bad(?!\p{L}*strand)|dusch|toilette|wc|bath|shower|restroom|washroom/u, 'sink toilet bathtub shelf lamp window plant wardrobe bench', 'sink toilet'],
   [/flur|gang$|korridor|diele|foyer|eingang|hall(?:way)?$|corridor|entrance|lobby/, 'shelf wardrobe lamp rug plant chair bench window stairs statue crate', 'lamp'],
   [/schlaf|koje|quartier|kabine|bedroom|dorm|bunk|sleeping|cabin|quarters/, 'bed wardrobe lamp rug chair shelf plant window table crate', 'bed lamp'],
   [/wohn|salon|lounge|living|kaminzimmer|stube|aufenthalt/, 'sofa table chair shelf lamp rug plant window fireplace bar computer bench wardrobe', 'sofa table lamp'],
@@ -51,6 +51,8 @@ export function sensible(props: string[], name = '', indoor = true): string[] {
   return kept.filter((p, i) => kept.slice(0, i).filter((x) => x === p).length < (MOST[p] ?? 2));
 }
 
+/** "A wardrobe with doors" is no second way out. */
+const OF_FURNITURE = /(?:schr[aä]nk|regal|kommode|vitrine|ofen|truhe|cupboard|cabinet|wardrobe|shel(?:f|ves)|chest|oven|stove)\p{L}* (?:mit|with)(?: \p{L}+)?$/u;
 /** The props of a place, plus everything its description names that is still missing. */
 export function furnish(props: string[], description: string, indoor: boolean): string[] {
   const text = description.toLowerCase(), out = [...props];
@@ -59,7 +61,7 @@ export function furnish(props: string[], description: string, indoor: boolean): 
     let want = 0;
     for (const m of text.matchAll(find)) {
       const before = text.slice(0, m.index).split(/[.;:!?]/).at(-1)!.split(/[\s,]+/).filter(Boolean).slice(-3);
-      if (before.some((b) => NONE.test(b))) continue;
+      if (before.some((b) => NONE.test(b)) || (prop === 'door' && OF_FURNITURE.test(before.join(' ')))) continue;
       const counted = before.map((b) => COUNT[b]).filter((n) => n).at(-1), many = /(?:en|er|ern|e|s|wald|dschungel|forest|jungle)$/.test(m[0]) && !/^(?:fenster|hocker|computer|\p{L}*rechner|stairs)$/u.test(m[0]);
       want = Math.max(want, counted ?? (many ? plural : 1));
     }
@@ -109,15 +111,18 @@ function gapOf(a: Spot, b: Spot, all: Spot[]) {
   return a.indoor || b.indoor ? 1 : 1.5;
 }
 
-/** Find the best free position next to the places this one is connected to. */
-export function settle(p: Spot, placed: Spot[]) {
-  if (!placed.length) { p.x = 0; p.y = 0; return; }
+/** The sides of a place, in the order they are tried. */
+export const SIDES = ['east', 'west', 'south', 'north'] as const;
+export type Side = (typeof SIDES)[number];
+/** Find the best free position next to the places this one is connected to, on the side somebody wishes for if there is room. Tells whether the wish came true. */
+export function settle(p: Spot, placed: Spot[], wish?: Side): boolean {
+  if (!placed.length) { p.x = 0; p.y = 0; return true; }
   const near = placed.filter((o) => linked(p, o)), hosts = near.length ? near : placed, all = [...placed, p];
   const cx = placed.reduce((a, o) => a + o.x + o.w / 2, 0) / placed.length, cy = placed.reduce((a, o) => a + o.y + o.h / 2, 0) / placed.length;
-  let best = Infinity, spot = [0, 0, p.w, p.h];
+  let best = Infinity, spot = [0, 0, p.w, p.h], there = false;
   // A corridor may run either way, everything else stays as it is.
   const long = Math.max(p.w, p.h) >= 3 * Math.min(p.w, p.h), ways = long ? [[p.w, p.h], [p.h, p.w]] : [[p.w, p.h]];
-  for (const [w, h] of ways as [number, number][]) for (const o of hosts) for (let side = 0; side < 4; side++) {
+  for (const sides of wish ? [[SIDES.indexOf(wish)], [0, 1, 2, 3]] : [[0, 1, 2, 3]]) if (best === Infinity) for (const [w, h] of ways as [number, number][]) for (const o of hosts) for (const side of sides) {
     const g = gapOf(p, o, all), flat = side < 2, room = flat ? [2 - h, o.h - 2] : [2 - w, o.w - 2];
     for (let s = room[0]!; s <= room[1]!; s += 0.5) {
       const x = flat ? (side ? o.x - w - g : o.x + o.w + g) : o.x + s, y = flat ? o.y + s : side === 2 ? o.y + o.h + g : o.y - h - g, box = { ...p, x, y, w, h };
@@ -127,15 +132,16 @@ export function settle(p: Spot, placed: Spot[]) {
       const out = Math.hypot(x + w / 2 - cx, y + h / 2 - cy);
       // Water belongs to the edge, houses to the back where they hide nothing, and edges line up.
       const score = far * 3 + (x1 - x0 + y1 - y0) * 0.5 + Math.abs(x1 - x0 - (y1 - y0) * 1.3) * 0.25 + out * (p.ground === 'water' ? -0.35 : 0.25) + (p.indoor && !o.indoor ? (x + y) * 0.06 : 0) + (s === 0 ? -0.3 : 0);
-      if (score < best - 1e-9) { best = score; spot = [x, y, w, h]; }
+      if (score < best - 1e-9) { best = score; spot = [x, y, w, h]; there = !wish || SIDES[side] === wish; }
     }
   }
   if (best === Infinity) spot = [Math.max(...placed.map((q) => q.x + q.w)) + 2, 0, p.w, p.h];
   [p.x, p.y, p.w, p.h] = spot as [number, number, number, number];
+  return there;
 }
 
 /** The size of a place that is added later. */
-export const fit = (p: Spot, all: Spot[]) => { [p.w, p.h] = footprint(p, 1, all); };
+export const fit = (p: Spot, all: Spot[], size = 1) => { [p.w, p.h] = footprint(p, size, all); };
 
 /** Lay out a whole world, following the ways from the first place on. */
 export function layout(places: Spot[], sizes?: number[]) {

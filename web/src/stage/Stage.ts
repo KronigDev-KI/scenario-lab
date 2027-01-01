@@ -2,13 +2,18 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { bodyOf, stageOf } from '../../../server/src/body.ts';
-import { gates, touching } from '../../../server/src/map.ts';
+import { gates, type Side, touching } from '../../../server/src/map.ts';
 import type { Person, Place, World } from '../../../server/src/world.ts';
 import { arrange, type Set as Placed } from './arrange.ts';
 import { Figure } from './figure.ts';
 import { Land } from './land.ts';
 import { HOURS, hourOf } from './light.ts';
 import { bake, box, piece, prop, shine } from './props.ts';
+
+/** How many quarter turns the camera has made. What is at the front right depends on it. */
+export const view = { turn: 0 };
+/** The side of a place that lies in a corner of the picture now: front right, front left, back left, back right. */
+export const sideAt = (corner: number): Side => (['east', 'south', 'west', 'north'] as const)[(((corner - view.turn) % 4) + 4) % 4]!;
 
 /** Floor, its pattern, and the walls that go with it. */
 const FLOOR: Record<string, [string, string, string]> = {
@@ -131,7 +136,7 @@ export class Stage {
 
   update(w: World) {
     this.world = w; this.hour = hourOf(w, w.t); this.busyUntil = performance.now() + 400;
-    const key = w.places.map((p) => `${p.id}${p.x},${p.y},${p.w},${p.h}${p.ground}${p.indoor}${p.props}${p.exits}`).join() + w.setting;
+    const key = w.places.map((p) => `${p.id}${p.x},${p.y},${p.w},${p.h}${p.ground}${p.indoor}${p.props}${p.exits}${p.locked ? 'L' : ''}`).join() + w.setting;
     if (key !== this.setKey) { this.setKey = key; this.build(w); }
     const goods = w.items.filter((i) => i.placeId && !i.hiddenBy).map((i) => `${i.id}${i.placeId}${i.qty}`).join();
     if (goods !== this.goodsKey) { this.goodsKey = goods; this.supplies(w); }
@@ -183,8 +188,8 @@ export class Stage {
       const line = (s.turned ? p.x + s.x : p.y + s.z), start = s.turned ? p.y : p.x;
       // A wall that two rooms share is drawn once, by the room in front of it, and stays low enough to look over.
       const twin = all.filter((o) => o !== p && o.indoor && Math.abs((s.turned ? (s.back ? o.x + o.w : o.x) : s.back ? o.y + o.h : o.y) - line) < 0.02).map((o) => (s.turned ? [o.y, o.y + o.h] : [o.x, o.x + o.w]) as [number, number]).filter(([a, b]) => Math.min(b, start + s.len) - Math.max(a, start) > 0.05);
-      const holes: [number, number][] = [];
-      for (const o of all) if (o !== p && (o.exits.includes(p.id) || p.exits.includes(o.id))) { const [[gx, gz]] = gates(p, o); if (o.indoor && !touching(p, o) && Math.abs((s.turned ? gx : gz) - line) > 0.02) continue; if (Math.abs((s.turned ? gx : gz) - line) < 0.02) { const at = Math.max(0.6, Math.min(s.len - 0.6, (s.turned ? gz : gx) - start)); holes.push([at - 0.5, at + 0.5]); } }
+      const holes: [number, number][] = [], shut = new Set<number>();
+      for (const o of all) if (o !== p && (o.exits.includes(p.id) || p.exits.includes(o.id))) { const [[gx, gz]] = gates(p, o); if (o.indoor && !touching(p, o) && Math.abs((s.turned ? gx : gz) - line) > 0.02) continue; if (Math.abs((s.turned ? gx : gz) - line) < 0.02) { const at = Math.max(0.6, Math.min(s.len - 0.6, (s.turned ? gz : gx) - start)); if (p.locked || (o.locked && (!o.indoor || touching(p, o)))) shut.add(holes.length); holes.push([at - 0.5, at + 0.5]); } }
       for (const d of inWall) if (d.name === 'door' && Math.abs((s.turned ? d.x : d.z) - (s.turned ? s.x : s.z)) < 0.02) holes.push([(s.turned ? d.z : d.x) - 0.48, (s.turned ? d.z : d.x) + 0.48]);
       const cuts = [0, s.len, ...holes.flat(), ...twin.flatMap(([a, b]) => [a - start, b - start])].filter((v) => v >= 0 && v <= s.len).sort((a, b) => a - b);
       for (let i = 0; i + 1 < cuts.length; i++) {
@@ -193,6 +198,12 @@ export class Stage {
         const h = shared ? 0.62 : s.back ? HIGH : LOW, o = box(s.turned ? T : len + (a === 0 || b === s.len ? T : 0), h + 0.06, s.turned ? len + (a === 0 || b === s.len ? T : 0) : T, color, 0, -0.06, 0), cap = box(s.turned ? T + 0.03 : len + T, 0.035, s.turned ? len + T : T + 0.03, '#8a7565', 0, h - 0.005, 0), at = this.at(p, s.turned ? s.x : m, s.turned ? m : s.z);
         o.position.x = cap.position.x = at.x; o.position.z = cap.position.z = at.z; out.add(o, cap);
         if (!shared && s.back) { const skirt = box(s.turned ? T + 0.05 : len, 0.12, s.turned ? len : T + 0.05, '#a48b76', 0, 0, 0); skirt.position.x = at.x; skirt.position.z = at.z; out.add(skirt); }
+      }
+      // A locked door is closed, so the picture shows which rooms nobody gets into.
+      for (const i of shut) {
+        const [u, v] = holes[i]!, m = (u + v) / 2, shared = twin.some(([a, b]) => m + start > a && m + start < b); if (shared && !s.back) continue;
+        const h = shared ? 0.6 : s.back ? 1.28 : 0.5, at = this.at(p, s.turned ? s.x : m, s.turned ? m : s.z), leaf = box(s.turned ? 0.09 : 0.94, h, s.turned ? 0.94 : 0.09, '#6a4327'), bolt = box(s.turned ? 0.2 : 0.17, 0.17, s.turned ? 0.17 : 0.2, '#e2b34a', 0, 0, 0, { metal: 0.5, rough: 0.35 });
+        leaf.position.x = bolt.position.x = at.x; leaf.position.z = bolt.position.z = at.z; bolt.position.y += h * 0.52; if (s.turned) bolt.position.z += 0.26; else bolt.position.x += 0.26; out.add(leaf, bolt);
       }
       for (const [u, v] of holes) if (s.back && !inWall.some((d) => Math.abs((s.turned ? d.z : d.x) - (u + v) / 2) < 0.1 && Math.abs((s.turned ? d.x : d.z) - (s.turned ? s.x : s.z)) < 0.02)) { // An open doorway gets a frame.
         const shared = twin.some(([a, b]) => (u + v) / 2 + start > a && (u + v) / 2 + start < b), h = shared ? 0.62 : 1.3;
@@ -307,7 +318,7 @@ export class Stage {
     this.land?.step(reduced.matches ? 0 : dt, this.tone);
     if (moving) this.busyUntil = now + 200;
     if (this.focus) { const k = Math.min(1, dt * 4), d = this.camera.position.clone().sub(this.controls.target); this.controls.target.lerp(this.focus, k); if (d.length() > this.zoom) d.multiplyScalar(1 - k * 0.35); this.camera.position.copy(this.controls.target).add(d); }
-    this.controls.update();
+    this.controls.update(); view.turn = Math.round(this.controls.getAzimuthalAngle() / (Math.PI / 2) - 0.5);
     this.renderer.render(this.scene, this.camera);
     this.onAnchors([...this.figures].map(([id, f]) => ({ id, ...this.at3(f) })), this.world.places.map((p) => this.sign(p)));
   };

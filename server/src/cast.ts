@@ -30,6 +30,13 @@ export function castOf(idea: string): Cast {
   return { total: all ? Math.min(all, MOST) : null, men, women };
 }
 
+/** Gives the names an idea mentions to the people it is about. Whoever has a name comes first, so a small number leaves out strangers and not them. */
+export function withNames(cast: (Gender | null)[], names: { name: string; gender: Gender }[]): { gender: Gender | null; name: string | null }[] {
+  const all = cast.map((gender) => ({ gender, name: null as string | null }));
+  for (const n of names) { const free = all.filter((c) => !c.name), c = free.find((x) => x.gender === n.gender) ?? free.find((x) => !x.gender) ?? free[0]; if (c) Object.assign(c, n); }
+  return [...all.filter((c) => c.name), ...all.filter((c) => !c.name)];
+}
+
 /** One entry per person. The rarer gender comes first, so a smaller number does not drop it. null is up to the model. */
 export function slots(idea: string, count: number): (Gender | null)[] {
   const { men, women } = castOf(idea), of = (g: Gender, n: number) => Array.from({ length: n }, () => g);

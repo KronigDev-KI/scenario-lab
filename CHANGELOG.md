@@ -2,6 +2,40 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.4.0] - 2027-01-01
+
+### Added
+
+- Add a room to a living world: describe it in a sentence or two, and the model gives it a name, a floor, a size and furniture. What you set yourself stays. You choose what it is connected to, on which side it appears, and whether it comes into being now or has always been there.
+- Rooms can be locked, with a key or without. The key is a real thing with a person, at a place or hidden there. Set it in the draft, for a new room, or later for any room of a world. An idea such as "The cellar is locked, Karl has the key" is understood as well, and a key the idea does not speak of is not invented.
+- Without the key nobody gets through a locked door. People can unlock and lock doors, look for the key, steal it, or try to break the door open. If they manage to, the room is open from then on.
+- A locked room shows a lock at its name and a closed door on the stage.
+
+### Changed
+
+- Everything you do is on the timeline, also feelings, rules, deaths and single numbers, and it stays there however long the world lives. Your changes have a shape and a colour of their own, apart from the twists of the director.
+- The timeline says what exactly you changed, for example "Hunger 25 → 70". Several changes at one moment are listed together, and a click keeps the list open. Worlds from before show what can still be told from their events.
+- An event text that asks for a new room always leads to a real place. At the limit of 16 places there is a clear message.
+- Sliders wait for the last key press, so one change is one marker.
+- People know the rooms of their world. They no longer set out for an office that does not exist because somebody spoke of one, and of a new room they know once they have seen it or heard of it.
+- The game master first says what stands in the way of an act, then how hard it is, and it no longer knows the die. Everyday things simply work, and bad luck only counts where something can go wrong.
+- New rooms get furniture that fits them, and there is a bathtub now.
+- People notice when something they had is suddenly gone because you took it from them, and when something new is in their pocket.
+
+### Fixed
+
+- People an idea names are in the world under their names, and so are rooms with a number such as "Room 7". Umlauts that the model writes in a broken way are repaired.
+- What somebody takes along or puts away in the text of an act is really with them or lies there afterwards, in the number the text says. Only things the act is about change hands, so nobody empties a pocket in passing, and what somebody only fetches is not used up.
+- Somebody can carry a thing to another room and hide it there, or lock a door two rooms away, in one go.
+- Whoever has the key and locks or unlocks a door in the course of a free act has really done so. Locking up and then hiding the key works as well.
+- Nobody picks a lock that does not exist, and a door without a lock cannot be locked. A lock that somebody smashes is broken, even if the door was open.
+- A key that lies in sight works like one in the pocket. A stolen key is with the thief, and a theft that fails leaves it where it was.
+- Whoever bolts a door really holds everybody behind it.
+- A key that slips out of a pocket lies there and can be found again. Until now it was gone for good.
+- A tripwire or a snare waits for somebody to come and no longer goes off by itself after a while. A bolted door or somebody who lies in wait is no trap, and a fuse runs exactly as long as the text says.
+- A text no longer foretells that somebody will die in the next hours. Whether they do is decided when the time comes.
+- Looking at a body no longer counts as cutting it open.
+
 ## [0.3.0] - 2026-12-31
 
 ### Added

@@ -1,14 +1,14 @@
 import { ArrowLeft, X } from 'lucide-react';
 import { useState } from 'react';
 import { bodyLook, itemTruth } from '../../../server/src/body.ts';
+import { shutIn } from '../../../server/src/doors.ts';
 import type { Intervention } from '../../../server/src/god.ts';
 import { clockOf, dayOf, ITEM_KINDS, type ItemKind, type World } from '../../../server/src/world.ts';
+import type { Act } from '../api.ts';
 import { useT } from '../i18n/index.tsx';
 import { Confirm, Dot, EditText, Meter } from '../ui/ui.tsx';
 
-type Act = (a: Intervention, done?: string) => Promise<boolean>;
-
-export function GiveItem({ onGive, label }: { onGive: (name: string, kind: ItemKind, qty: number) => Promise<boolean>; label: string }) {
+export function GiveItem({ onGive, label }: { onGive: (name: string, kind: ItemKind, qty: number) => Promise<unknown>; label: string }) {
   const t = useT(), [name, setName] = useState(''), [kind, setKind] = useState<ItemKind>('food'), [qty, setQty] = useState(1);
   return <form className="row" onSubmit={async (e) => { e.preventDefault(); if (name.trim() && await onGive(name.trim(), kind, qty)) setName(''); }}>
     <input className="field small grow" placeholder={t.god.itemPlaceholder} aria-label={t.god.itemName} maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
@@ -23,8 +23,8 @@ export function PersonPanel({ w, id, act, onBack, onPerson, locked }: { w: World
   if (!p) return null;
   const set = (o: Partial<Extract<Intervention, { type: 'person' }>>) => void act({ type: 'person', person: id, ...o });
   const place = w.places.find((x) => x.id === p.placeId), own = w.items.filter((i) => i.ownerId === id), hidden = w.items.filter((i) => i.hiddenBy === id && i.placeId);
-  const states = p.alive ? [...((p.out ?? 0) > w.t ? [t.states.out] : []), ...(p.bound ? [t.states.bound] : []), ...(p.locked && p.locked === p.placeId ? [t.states.locked] : []), ...(p.ill?.some((i) => i.from <= w.t && i.until > w.t) ? [t.states.ill] : [])] : [];
-  const holder = w.people.find((x) => p.carriedBy?.includes(x.id)), held = !!p.bound || (p.out ?? 0) > w.t || (!!p.locked && p.locked === p.placeId);
+  const states = p.alive ? [...((p.out ?? 0) > w.t ? [t.states.out] : []), ...(p.bound ? [t.states.bound] : []), ...(shutIn(w, p) ? [t.states.locked] : []), ...(p.ill?.some((i) => i.from <= w.t && i.until > w.t) ? [t.states.ill] : [])] : [];
+  const holder = w.people.find((x) => p.carriedBy?.includes(x.id)), held = !!p.bound || (p.out ?? 0) > w.t || shutIn(w, p);
   const told = p.alive ? [] : w.people.filter((x) => x !== p && x.alive && (x.knows ? x.knows[p.id] === true : true));
   return (
     <div className="sheet">

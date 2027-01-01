@@ -36,12 +36,14 @@ export function EditText({ value, onSave, label, rows = 2, max = 400, disabled, 
 
 /** A meter you can also grab. */
 export function Meter({ label, value, onChange, tone, disabled, min = 0 }: { label: string; value: number; onChange: (v: number) => void; tone: 'good' | 'bad' | 'both'; disabled?: boolean; min?: number }) {
-  const [v, set] = useState(value), held = useRef(false);
+  const [v, set] = useState(value), held = useRef(false), later = useRef(0);
   useEffect(() => { if (!held.current) set(value); }, [value]);
-  const done = () => { if (held.current) { held.current = false; if (Math.round(v) !== Math.round(value)) onChange(Math.round(v)); } };
+  const done = () => { clearTimeout(later.current); if (held.current) { held.current = false; if (Math.round(v) !== Math.round(value)) onChange(Math.round(v)); } };
+  // With the arrow keys every press would be a change of its own, so it waits for the last one.
+  const finish = useRef(done); finish.current = done;
   const part = (v - min) / (100 - min), level = tone === 'both' ? (v < -20 ? 'bad' : v > 20 ? 'good' : 'mid') : tone === 'good' ? (v < 30 ? 'bad' : v < 60 ? 'warn' : 'good') : v > 85 ? 'bad' : v > 60 ? 'warn' : 'mid';
   return <label className="meter"><span>{label}</span><input type="range" min={min} max={100} value={v} disabled={disabled} data-level={level} data-both={tone === 'both' || undefined} style={{ '--p': `${part * 100}%`, '--a': `${Math.min(part, 0.5) * 100}%`, '--b': `${Math.max(part, 0.5, 0.51) * 100}%` } as React.CSSProperties}
-    onChange={(e) => { held.current = true; set(Number(e.target.value)); }} onPointerUp={done} onKeyUp={done} onBlur={done} /><output>{Math.round(v)}</output></label>;
+    onChange={(e) => { held.current = true; set(Number(e.target.value)); }} onPointerUp={done} onKeyUp={() => { clearTimeout(later.current); later.current = window.setTimeout(() => finish.current(), 700); }} onBlur={done} /><output>{Math.round(v)}</output></label>;
 }
 
 export function Segments<T extends string | number>({ value, options, onChange, label }: { value: T; options: [T, string][]; onChange: (v: T) => void; label: string }) {

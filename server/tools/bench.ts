@@ -19,6 +19,6 @@ console.log(await server.modelName(0), '· world', state.language, '· step t', 
 await ask({ system: 'Hi', user: 'Hi', schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'] }, maxTokens: 20 });
 const cold = await measure('first round', () => Promise.all(people.map((p) => decide(state, p))));
 // A second round after a new memory shows what a turn costs once everybody is in the cache.
-for (const p of people) p.memories.push({ t: state.t, text: texts(state.language).event.rules, weight: 1, turn: p.turn });
+for (const p of people) p.memories.push({ t: state.t, text: texts(state.language).god.ruled('-'), weight: 1, turn: p.turn });
 await measure('next round', () => Promise.all(people.map((p) => decide(state, p))));
 cold.forEach((m, i) => { const { thought, action, words, feelings, plan } = m as Awaited<ReturnType<typeof decide>>; console.log(`\n${people[i]!.name} [${action}] ${thought}\n  „${words ?? ''}“ ${JSON.stringify(feelings ?? [])} → ${plan}`); });
