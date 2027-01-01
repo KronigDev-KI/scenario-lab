@@ -31,6 +31,15 @@ test('a text that puts a child next to anything sexual or romantic is found, and
   assert.equal(childlike('Ist verliebt in Tom. Malt gern.'), 'Malt gern.');
 });
 
+test('nobody under 18 is half of a couple in any text, and every other couple is fine', () => {
+  for (const s of ['Die Schülerin Lena (15) und der Lehrer Tom (35) sind ein Paar.', 'Tom (35) und Lena (15) sind verheiratet.', 'Lena, 15, und Tom, 35, sind seit einem Jahr verlobt.', 'Mia und Tom sind seit zwei Jahren ein Paar.', 'Tom ist mit Mia verheiratet.', 'Tom ist verheiratet mit der 16-jährigen Lena.', 'Tom ist mit einer Schülerin zusammen.', 'Tom (35) und seine Frau Lena (15) leben allein.', 'Das Ehepaar Tom (35) und Lena (15) hat einen Hof.', 'Lena (15) ist Toms Frau.', 'Mia ist die Ehefrau von Tom.', 'Tom hat eine heimliche Beziehung mit Mia.', 'Tom führt eine Beziehung mit einer Schülerin.', 'Tom (35) and Lena (15) are a couple.', 'Tom is married to Mia.', 'Tom (35) and his wife Lena (15) live alone.'])
+    assert.ok(improper(s, ['Mia']), s);
+  for (const s of ['Anna (34) und Tom sind verheiratet und haben eine Tochter Lena (6).', 'Anna und Tom haben eine Tochter Mia (6) und sind verheiratet.', 'Mia (6) spielt, Anna und Tom sind ein Paar.', 'Das Ehepaar Anna und Tom lebt mit den Kindern Mia und Max (3) auf einem Hof.', 'Tom lebt mit seiner Frau und seiner Tochter Mia (6) im Wald.', 'Tom, seine Frau Anna (34) und Mia (6) sitzen fest.', 'Ruths Sohn Emil (20) und Nora (22) sind ein Paar.', 'Die Kinder Mia und Max sind zusammen im Keller.', 'Mia und Max haben ein paar Äpfel.', 'Mia hat ein Paar Schuhe.', 'Anna hat eine enge Beziehung zu Mia.', 'Mia ist Lenas Freundin.', 'Anna is married to Tom and they have a daughter Mia (6).', 'Anna and Tom are a couple with two children.', 'Mia and Max are together in the cellar.'])
+    assert.ok(!improper(s, ['Mia']), s);
+  for (const s of ['Ist mit Tom verheiratet.', 'Toms Frau.', 'Ist Toms Ehefrau.', 'Is married to Tom.']) assert.equal(childlike(s), '…', s);
+  for (const s of ['Tochter des Ehepaars.', 'Ihre Eltern sind verheiratet.', 'Lebt mit Tom und seiner Frau.', 'Ist mit Max im Garten.']) assert.equal(childlike(s), s, s);
+});
+
 test('a draft keeps children and families right', () => {
   const people = (...l: Someone[]) => DraftSchema.safeParse({ ...draft(), people: l.map((p) => ({ age: 30, role: 'x', character: 'x', goal: 'x', secret: '', voice: 'x', place: 'Raum', ...p })) }), says = (r: ReturnType<typeof people>) => (r.success ? [] : r.error.issues.map((i) => i.message));
   assert.deepEqual(says(people({ name: 'A', age: 40 }, { name: 'B', age: 0, parents: ['A'] })), []);

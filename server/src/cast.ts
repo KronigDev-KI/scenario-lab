@@ -23,7 +23,17 @@ const KINDS: [RegExp, { gender: Gender | null; ages: [number, number]; many?: Re
 const kindOf = (word: string) => KINDS.find(([r]) => r.test(word))?.[1];
 /** Only where a family is spoken of does "with children" mean children who are there. */
 const FAMILY = /(?<!\p{L})(?:\p{L}*famil(?:ie|ien|y|ies)|ehepaare?s?|(?:eltern|liebes)?paar(?:e|es)?|eheleute|eltern|mutter|vater|mama|papa|oma|opa|großeltern|großmutter|großvater|alleinerziehend\p{L}*|(?:married )?couple|parents?|mother|father|mum|mom|dad|grandm\p{L}+|grandf\p{L}+|grandparents)(?!\p{L})/iu;
-export const ofFamily = (idea: string) => FAMILY.test(idea) || childrenIn(idea).length > 0;
+/** Words that tie two people to each other without speaking of a family. */
+const TIED = /(?<!\p{L})(?:verheirate\p{L}*|verlob\p{L}*|verliebt\p{L}*|geschieden\p{L}*|liiert|ehe(?:frau|mann)|(?:sein|ihr|mein)e?[nrms]? (?:\p{L}+ )?(?:frau|mann|freund(?:in)?)|(?:ein|als) paar|schwestern?|br(?:u|ü)der[ns]?|geschwistern?|söhnen?|söhne|sohn|t(?:o|ö)chtern?|married|engaged|divorced|in love|wife|husband|boyfriend|girlfriend|brothers?|sisters?|siblings?|sons?|daughters?)(?!\p{L})/iu, WHOSE = /(?<!\p{L})\p{Lu}\p{L}+s (?:\p{L}+ )?(?:Frau|Mann|Freund(?:in)?)(?!\p{L})/u;
+export const ofFamily = (idea: string) => FAMILY.test(idea) || TIED.test(idea) || WHOSE.test(idea) || childrenIn(idea).length > 0;
+/** Whose mother, father, son or daughter somebody is, where the idea says so in plain words: "Tom's mother Hilde", "Hilde, Tom's mother". */
+export function bloodIn(idea: string, names: string[]): { child: string; parent: string }[] {
+  const one = `(${[...names].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, of = `${one}(?:s|['’]s?)?\\s+(?:\\p{Ll}+\\s+){0,2}`, up = '(?:Mutter|Vater|Mama|Papa|mother|father|mum|mom|dad)', down = '(?:Tochter|Sohn|daughter|son)', out: { child: string; parent: string }[] = [];
+  const find = (r: string, child: 1 | 2) => { for (const m of idea.matchAll(new RegExp(`(?<!\\p{L})${r}(?!\\p{L})`, 'gu'))) { const x = { child: m[child]!, parent: m[3 - child]! }; if (x.child !== x.parent && !out.some((o) => o.child === x.child && o.parent === x.parent)) out.push(x); } };
+  const age = '(?:\\s*\\(\\d+\\))?(?:,|\\s+ist|\\s+is)\\s+';
+  find(`${of}${up}\\s+${one}`, 1); find(`${of}${down}\\s+${one}`, 2); find(`${one}${age}${of}${up}`, 2); find(`${one}${age}${of}${down}`, 1);
+  return out;
+}
 const NONE = /^(?:ohne|kein\p{L}*|without|no|als|as|von|nie|never)$/iu, WISHED = /^(?:woll\p{L}*|will|möcht\p{L}*|wünsch\p{L}*|bekomm\p{L}*|bekam\p{L}*|erwart\p{L}*|krieg\p{L}*|plan\p{L}*|verlor\p{L}*|verlier\p{L}*|adoptier\p{L}*|schwanger|wants?|wish\p{L}*|expect\p{L}*|lost|lose|hopes?|pregnant|adopt\p{L}*)$/iu;
 const LEADS = /^(?:mit|samt|und|ihr\p{L}*|sein\p{L}*|der|die|das|den|dem|with|and|her|his|their|the|our|unser\p{L}*|mein\p{L}*|my|deren|dessen)$/iu, ADULT = /^(?:erwachsen\p{L}*|volljährig\p{L}*|adult|grown|grown-up)$/iu;
 

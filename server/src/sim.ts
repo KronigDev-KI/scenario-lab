@@ -116,7 +116,7 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
     const events: WorldEvent[] = [], from = w.t; let stop: string | undefined;
     while (w.t < goal && !stop && thinking(w).length) { const d = pass(w, Math.min(goal, w.t + DAY)); events.push(...d.events, ...await this.births(w, signal, true)); stop = d.stop; }
     land(w);
-    events.push(...await this.brain.drift?.(w, from, events.filter((e) => e.weight > 0).map((e) => e.text), signal) ?? []);
+    events.push(...await this.brain.drift?.(w, from, events, signal) ?? []);
     await this.grown(w, signal);
     if (stop) events.push({ t: w.t, kind: 'world', placeId: null, actorId: null, targetId: null, text: stop, weight: 2 });
     return { events, ...(stop && { result: stop }) };

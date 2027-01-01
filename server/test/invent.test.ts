@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
-import { ageOf, castOf, slots, withAges, withNames } from '../src/cast.ts';
+import { ageOf, bloodIn, castOf, ofFamily, slots, withAges, withNames } from '../src/cast.ts';
 import { build, DraftSchema } from '../src/build.ts';
 
 const IDEA = 'Fünf Männer und eine junge Frau sitzen in einem unterirdischen Keller fest. Die einzige Tür ist fest verschlossen. Die fünf Männer haben alle schon einmal schwer gelogen. Es gibt nur einen großen Hauptraum, einen Lagerraum, einen engen Gang und einen kleinen Abstellraum. In dem Lagerraum liegt eine Axt unter einem alten Sack. Das weiß nur einer der Männer. Es ist acht Uhr morgens. Alle sitzen im Hauptraum.';
@@ -16,10 +16,11 @@ const answer = (schema: Json): unknown => {
   const p = schema.properties as Json | undefined;
   if (schema.anyOf) return { title: 'Keller', premise: 'Alle sitzen in einem Keller fest und die Tür ist verschlossen.', tone: 'eng und kalt', startHour: 8, supplies: false, setting: 'rock', oneRoom: false, places: ['Hauptraum', 'Lagerraum', 'Gang', 'Abstellraum'] };
   if (p?.named) return { named: callers };
+  if (p?.people && Object.values(p.people.properties as Json).some((s) => s.properties.mother)) return { people: Object.fromEntries(Object.keys(p.people.properties).map((n) => [n, { mother: '-', father: '-', partner: '-', as: 'none', ...kin[n] }])) };
   const lock = (n: string) => (p?.places.properties[n].properties.locked ? { locked: shut.includes(n) } : {});
   if (p?.paths) return { places: { Hauptraum: { ...room(3), ...lock('Hauptraum') }, Lagerraum: { ...room(2), ...lock('Lagerraum') }, Gang: { ...room(1), ...lock('Gang') }, Abstellraum: { ...room(1), ...lock('Abstellraum') } }, paths: ['Hauptraum | Gang', 'Lagerraum | Gang', 'Gang | Abstellraum'] };
   if (p?.people) return { people: Object.fromEntries(Object.entries(p.people.properties as Json).map(([k, s]) => [k, { gender: s.properties.gender.const ?? s.properties.gender.enum[0], name: s.properties.name.const ?? `N${'abcdefghijklmnopqrstuvwxyz'[born++]}`, age: s.properties.age.const ?? 30, role: 'Koch', character: 'x', voice: 'x', goal: 'x', secret: 'x', place: 'Hauptraum' }])) };
-  return { ...(p?.keys && { keys: key }), ...Object.fromEntries(['parents', 'couples', 'pregnant'].filter((k) => p?.[k]).map((k) => [k, kin[k] ?? (k === 'parents' ? {} : [])])), food: [], drink: [], medicine: [], weapon: [{ name: 'Axt', qty: 1, place: 'Lagerraum', hidden: true }], tool: tools, other: [], relations: [] };
+  return { ...(p?.keys && { keys: key }), food: [], drink: [], medicine: [], weapon: [{ name: 'Axt', qty: 1, place: 'Lagerraum', hidden: true }], tool: tools, other: [], relations: [] };
 };
 const model = createServer((req, res) => {
   let body = ''; req.on('data', (c) => { body += c; }); req.on('end', () => {
@@ -33,6 +34,9 @@ await new Promise<void>((ok) => model.listen(0, '127.0.0.1', ok));
 process.env.LLM_URL = `http://127.0.0.1:${(model.address() as AddressInfo).port}`;
 const { invent } = await import('../src/mind.ts');
 after(() => { model.closeAllConnections(); model.close(); });
+
+/** What was asked about families: a question about every person. */
+const kinOf = (a: { schema: Json }) => { const l = a.schema.properties?.people?.properties as Json | undefined; return l && Object.values(l).some((s) => s.properties.mother) ? Object.fromEntries(Object.entries(l).map(([n, s]) => [n, s.properties as Json])) : undefined; };
 
 test('who is in a world is read from the idea', () => {
   assert.deepEqual(castOf(IDEA), { total: 6, men: 5, women: 1 });
@@ -84,19 +88,30 @@ test('a new world has the people and the surroundings of its idea', async () => 
   const wanted = people.flatMap((a) => Object.values(a.schema.properties.people.properties as Json).map((s) => s.properties.gender.const as string));
   assert.deepEqual([...wanted].sort(), ['man', 'man', 'man', 'man', 'man', 'woman']);
   assert.deepEqual(d.people.map((p) => p.gender).sort(), ['man', 'man', 'man', 'man', 'man', 'woman']);
-  assert.ok(asked.every((a) => !a.schema.properties?.parents && !a.schema.properties?.couples), 'nobody asks for families where there are none');
+  assert.ok(asked.every((a) => !kinOf(a)), 'nobody asks for families where there are none');
   assert.ok(people.every((a) => a.user.includes('"place"')), 'the model is told where people start');
 });
 
 test('a family in the idea is a family in the world', async () => {
-  const last = () => asked.find((a) => a.schema.properties?.food)!, of = (n: string) => d.people.find((p) => p.name === n)!; callers = [{ name: 'Anna', gender: 'woman' }, { name: 'Tom', gender: 'man' }, { name: 'Lena', gender: 'woman' }];
-  // The model also says what cannot be: Tom with his own mother.
-  kin = { parents: { Lena: ['Tom', 'Anna'], Tom: ['Ida'] }, couples: [{ pair: 'Anna | Tom', as: 'married' }, { pair: 'Tom | Ida', as: 'couple' }], pregnant: [{ who: 'Anna', month: 6 }] }; asked.length = 0;
-  const d = await invent('Anna (34) und Tom (36) sind verheiratet und haben eine Tochter Lena (6). Anna ist schwanger. Toms Mutter wohnt auch auf dem Hof.', 4, 'de', () => {}), fields = last().schema.properties as Json;
-  assert.equal(of('Lena').age, 6); assert.deepEqual(of('Lena').parents, ['Tom', 'Anna']); assert.deepEqual([of('Anna').partner, of('Tom').partner], [{ name: 'Tom', as: 'married' }, { name: 'Anna', as: 'married' }]); assert.equal(of('Anna').pregnant, 6);
-  assert.ok(!(fields.parents.properties.Tom?.items.enum ?? []).includes('Anna'), 'only somebody old enough can be a parent'); assert.deepEqual(fields.pregnant.items.properties.who.enum.filter((n: string) => ['Tom', 'Lena'].includes(n)), []); assert.ok(fields.couples.items.properties.pair.enum.every((s: string) => !s.includes('Lena')), 'a child is never asked about as half of a couple');
-  // Without anybody expecting a child in the idea the question is not there.
-  kin = {}; asked.length = 0; await invent('Anna (34) und Tom (36) haben eine Tochter Lena (6).', 3, 'de', () => {}); assert.ok(last().schema.properties.couples && !last().schema.properties.pregnant);
+  const call = (...l: string[]) => { callers = l.map((name) => ({ name, gender: name === 'Tom' ? 'man' : 'woman' })); asked.length = 0; }, last = () => asked.map(kinOf).find((x) => x)!;
+  // The model also says what cannot be: Tom with his own mother, who says nothing of it.
+  call('Anna', 'Tom', 'Lena', 'Ida'); kin = { Lena: { mother: 'Anna', father: 'Tom' }, Tom: { mother: 'Ida', partner: 'Anna', as: 'married' }, Anna: { partner: 'Tom', as: 'married', pregnant: 6 }, Ida: { partner: 'Tom', as: 'couple' } };
+  const d = await invent('Anna (34) und Tom (36) sind verheiratet und haben eine Tochter Lena (6). Anna ist schwanger. Toms Mutter Ida (70) wohnt auch auf dem Hof.', 4, 'de', () => {}), q = last() as Json, of = (n: string) => d.people.find((p) => p.name === n)!;
+  assert.equal(of('Lena').age, 6); assert.deepEqual(of('Lena').parents, ['Anna', 'Tom']); assert.deepEqual(of('Tom').parents, ['Ida']); assert.deepEqual([of('Anna').partner, of('Tom').partner, of('Ida').partner], [{ name: 'Tom', as: 'married' }, { name: 'Anna', as: 'married' }, undefined]); assert.equal(of('Anna').pregnant, 6);
+  assert.deepEqual([q.Lena.mother.enum, q.Lena.father.enum, q.Tom.mother.enum, q.Tom.father.enum], [['-', 'Anna', 'Ida'], ['-', 'Tom'], ['-', 'Ida'], ['-']], 'only somebody old enough can be a parent'); assert.deepEqual([q.Lena.partner.enum, q.Lena.as.enum], [['-'], ['none']], 'a child is never asked about as half of a couple'); assert.ok(['Anna', 'Tom', 'Ida'].every((n) => !q[n].partner.enum.includes('Lena')));
+  assert.deepEqual(Object.keys(q).filter((n) => q[n].pregnant), ['Anna'], 'only who can be pregnant is asked'); assert.match(asked.at(-1)!.user, /Anna und Tom sind verheiratet\..*Lena ist ein Kind von Anna und Tom\./, 'the next question knows the families');
+  // Two are only a couple if both say so, and brother and sister never are.
+  call('Anna', 'Tom', 'Ida'); kin = { Anna: { mother: 'Ida', partner: 'Tom', as: 'couple' }, Tom: { mother: 'Ida', partner: 'Anna', as: 'couple' } }; let x = await invent('Anna (34) und Tom (36) leben mit ihrer Mutter Ida (70).', 3, 'de', () => {}); assert.ok(x.people.every((p) => !p.partner));
+  kin = { Anna: { partner: 'Tom', as: 'couple' } }; x = await invent('Anna (34) und Tom (36) leben mit ihrer Mutter Ida (70).', 3, 'de', () => {}); assert.ok(x.people.every((p) => !p.partner));
+  // What stands in the idea in plain words holds, whatever the model says.
+  call('Anna', 'Tom', 'Ida'); kin = { Anna: { mother: 'Ida', partner: 'Tom', as: 'married' }, Tom: { partner: 'Anna', as: 'married' } }; x = await invent('Anna (34) und Tom (36) sind verheiratet. Toms Mutter Ida (70) wohnt bei ihnen.', 3, 'de', () => {}); assert.deepEqual(['Anna', 'Tom'].map((n) => { const p = x.people.find((o) => o.name === n)!; return [p.parents, p.partner?.name]; }), [[undefined, 'Tom'], [['Ida'], 'Anna']]);
+  const names = ['Anna', 'Tom', 'Ida', 'Jonas']; for (const [s, child, parent] of [['Toms alte Mutter Ida lebt hier.', 'Tom', 'Ida'], ['Jonas’ Mutter Ida', 'Jonas', 'Ida'], ["Tom's mother Ida", 'Tom', 'Ida'], ['Ida (70), Toms Mutter, kocht.', 'Tom', 'Ida'], ['Ida ist Toms Mutter.', 'Tom', 'Ida'], ['Idas Sohn Tom', 'Tom', 'Ida'], ['Anna is Ida’s daughter.', 'Anna', 'Ida']] as const) assert.deepEqual(bloodIn(s, names), [{ child, parent }], s);
+  for (const s of ['Tom und seine Mutter', 'Annas Schwiegermutter Ida', 'Toms Mutter und Ida', 'Anna ist Mutter.']) assert.deepEqual(bloodIn(s, names), [], s);
+  // A child can have two mothers.
+  call('Anna', 'Ida', 'Lena'); kin = { Lena: { mother: 'Ida' }, Anna: { partner: 'Ida', as: 'married' }, Ida: { partner: 'Anna', as: 'married' } }; x = await invent('Anna (34) und Ida (36) sind verheiratet und haben eine Tochter Lena (6).', 3, 'de', () => {}); assert.deepEqual(x.people.find((p) => p.name === 'Lena')!.parents, ['Ida', 'Anna']);
+  for (const s of ['Jonas und Mira sind frisch ineinander verliebt.', 'Mark und Marks Frau Silke.', 'Kai und sein Mann Jan.', 'Zwei Brüder auf einem Boot.', 'Two sisters on a boat.']) assert.ok(ofFamily(s), s); for (const s of ['Fünf Männer und eine junge Frau sitzen in einem Keller.', 'Drei Kollegen im Büro.', 'Ein Mann und eine Frau auf einem Boot.']) assert.ok(!ofFamily(s), s);
+  // Without anybody expecting a child in the idea nobody asks for it.
+  call('Anna', 'Tom', 'Lena'); kin = {}; await invent('Anna (34) und Tom (36) haben eine Tochter Lena (6).', 3, 'de', () => {}); assert.ok(last() && Object.values(last()).every((s) => !s.pregnant));
   await assert.rejects(invent('Tom (36) ist in die Schülerin Lena (15) verliebt.', 3, 'de', () => {}), (e) => (e as { info?: { code: string } }).info?.code === 'minors'); callers = []; kin = {}; asked.length = 0;
 });
 

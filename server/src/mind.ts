@@ -8,7 +8,7 @@ import { APART, conceive, kin, mayCarry, mayLove, miscarry, monthOf, sameBlood, 
 import { config } from './config.ts';
 import { UserError } from './errors.ts';
 import { ask, prose, text, type Schema } from './llm.ts';
-import { childrenIn, type Gender, ofFamily, seats } from './cast.ts';
+import { bloodIn, childrenIn, type Gender, ofFamily, seats } from './cast.ts';
 import { building, buried, fit, furnish, HOUSEHOLD, sensible, SETTINGS, settle, type Setting, type Side } from './map.ts';
 import { childlike, grown, improper, minors, sheltered, unfit } from './minors.ts';
 import { type Bond, BONDS, GROUNDS, type Item, FURNITURE, ITEM_KINDS, type ItemKind, type Person, type Place, type Trap, type World, type WorldEvent, clamp, clockOf, connect, dayOf, disconnect, hurt, itemsOf, living, newId, person, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
@@ -842,6 +842,41 @@ const noStop = (s: string) => s.replace(/\.$/, '');
 /** "Dr. Anna Berger" is called Anna. */
 const firstName = (s: string) => { const words = s.trim().split(/\s+/), i = words.findIndex((x) => !/^(?:dr|prof|doktor|doctor|professor|herr|frau|mr|mrs|ms)\.?$/i.test(x)); return words[Math.max(i, 0)]!; };
 
+/**
+ * Settles who belongs to whom, where the idea speaks of a family or of somebody pregnant, and tells it in sentences. It is a
+ * short question of its own, because next to all the things of a world the model mixes people up. Whoever could be a parent
+ * and who could have a partner is settled here, and two are only a couple if both answers say so.
+ */
+export async function families(idea: string, people: Draft['people'], language: Language, signal?: AbortSignal): Promise<string[]> {
+  const t = texts(language), carriers = EXPECTS.test(idea) ? people.filter(mayCarry) : [], adults = people.filter(grown);
+  if (people.length < 2 ? !carriers.length : !ofFamily(idea) && !carriers.length) return [];
+  const one = (p: Draft['people'][number]) => {
+    const names = (l: Draft['people']) => ({ enum: ['-', ...l.map((o) => o.name)] }), older = people.filter((o) => o.age - p.age >= APART);
+    // Mother and father are two questions: asked for a list of parents, the model puts in everybody who is old enough.
+    return obj({ mother: names(older.filter((o) => o.gender === 'woman')), father: names(older.filter((o) => o.gender === 'man')), partner: names(grown(p) ? adults.filter((o) => o !== p) : []), as: { enum: ['none', ...(grown(p) ? BONDS : [])] }, ...(carriers.includes(p) && { pregnant: int(0, 9) }) });
+  };
+  const { people: r } = await ask<{ people: Record<string, { mother: string; father: string; partner: string; as: Bond | 'none'; pregnant?: number }> }>({ system: t.inventReader, user: t.inventFamily(idea, people, carriers.length > 0), schema: obj({ people: obj(Object.fromEntries(people.map((p) => [p.name, one(p)]))) }), maxTokens: 90 * people.length + 100, temperature: 0.2, signal });
+  const by = (n?: string) => people.find((p) => p.name === n), said: string[] = [], told = bloodIn(idea, people.map((p) => p.name)).filter((x) => by(x.parent)!.age - by(x.child)!.age >= APART);
+  for (const p of people) {
+    const mate = by(r[p.name]?.partner), mine = told.filter((x) => x.child === p.name).map((x) => x.parent), same = (n: string) => mine.some((m) => by(m)!.gender === by(n)!.gender);
+    // What the idea says in plain words holds. "Tom's mother" is not the mother of his wife as well, which the model likes to think.
+    const l = [by(r[p.name]?.mother), by(r[p.name]?.father)].flatMap((o) => o?.name ?? []).filter((n) => !same(n) && (mine.includes(n) || !told.some((x) => x.parent === n && x.child === mate?.name)));
+    if (mine.length + l.length) p.parents = [...mine, ...l].slice(0, 2);
+  }
+  for (const a of people) {
+    const x = r[a.name], b = by(x?.partner), as = x?.as === 'none' ? 'couple' : x?.as;
+    if (b && as && !a.partner && !b.partner && r[b.name]?.partner === a.name && !sameBlood(people, a.name, b.name)) { a.partner = { name: b.name, as }; b.partner = { name: a.name, as }; said.push(t.inventTies[as](a.name, b.name)); }
+    if (x?.pregnant) { a.pregnant = x.pregnant; said.push(t.inventTies.pregnant(a.name)); }
+  }
+  for (const p of people) {
+    // Two mothers or two fathers: only one of them fits the question, the other one is who she or he is married to.
+    const a = p.parents?.length === 1 ? by(p.parents[0]) : undefined, b = a?.partner?.as === 'married' ? by(a.partner.name) : undefined;
+    if (a && b && a.gender === b.gender && b.age - p.age >= APART) p.parents = [a.name, b.name];
+    if (p.parents) said.push(t.inventTies.child(p.name, p.parents));
+  }
+  return said;
+}
+
 export async function invent(idea: string, count: number, language: Language, onStage: (s: InventStage) => void, signal?: AbortSignal): Promise<Draft> {
   const t = texts(language); let system = t.invent(childrenIn(idea).some((k) => !k.adult));
   onStage('world');
@@ -893,18 +928,12 @@ export async function invent(idea: string, count: number, language: Language, on
   const stock = (min: number) => list(obj({ name: text(34, 3), qty: int(1, 99), place: somewhere, hidden: { type: 'boolean' } }), 5, min);
   const need = world.supplies ? 1 : 0;
   const locked = world.places.filter((o) => o.locked).map((o) => o.name);
-  // Who belongs to whom is only asked where the idea speaks of a family. Whoever could be a parent, and which two could be together, is settled here.
-  const family = ofFamily(idea), older = family ? people.flatMap((c) => { const l = people.filter((p) => p.age - c.age >= APART).map((p) => p.name); return l.length ? [[c.name, l] as const] : []; }) : [], adults = family ? people.filter(grown).map((p) => p.name) : [];
-  const mates = adults.flatMap((a, i) => adults.slice(i + 1).map((b) => `${a} | ${b}`));
-  const carriers = EXPECTS.test(idea) ? people.filter(mayCarry).map((p) => p.name) : [];
-  const rest = await ask<{ parents?: Record<string, string[]>; couples?: { pair: string; as: Bond }[]; pregnant?: { who: string; month: number }[]; relations: Draft['relations']; keys?: Record<string, { in_idea: boolean; at: string; hidden: boolean }> } & Record<ItemKind, Omit<Draft['items'][number], 'kind'>[]>>({
-    system, user: t.inventThings(head, people, locked, { parents: older.map(([n]) => n), couples: mates.length > 0, pregnant: carriers.length > 0 }),
-    schema: obj({ ...(older.length && { parents: obj(Object.fromEntries(older.map(([n, l]) => [n, list({ enum: l }, 2)]))) }), ...(mates.length && { couples: list(obj({ pair: { enum: mates }, as: { enum: BONDS } }), Math.floor(adults.length / 2)) }), ...(carriers.length && { pregnant: list(obj({ who: { enum: carriers }, month: int(1, 9) }), 2) }), ...(locked.length && { keys: obj(Object.fromEntries(locked.map((n) => [n, obj({ in_idea: { type: 'boolean' }, at: { enum: [...people.map((p) => p.name), ...names] }, hidden: { type: 'boolean' } })]))) }), food: stock(need), drink: stock(need), medicine: stock(0), weapon: stock(0), tool: stock(0), other: stock(1), relations: list(obj({ from: who, to: who, value: int(-80, 80), note: text(160, 5) }), Math.min(24, count * 2)) }),
+  const ties = await families(idea, people, language, signal);
+  const rest = await ask<{ relations: Draft['relations']; keys?: Record<string, { in_idea: boolean; at: string; hidden: boolean }> } & Record<ItemKind, Omit<Draft['items'][number], 'kind'>[]>>({
+    system, user: t.inventThings(head, people, locked, ties),
+    schema: obj({ ...(locked.length && { keys: obj(Object.fromEntries(locked.map((n) => [n, obj({ in_idea: { type: 'boolean' }, at: { enum: [...people.map((p) => p.name), ...names] }, hidden: { type: 'boolean' } })]))) }), food: stock(need), drink: stock(need), medicine: stock(0), weapon: stock(0), tool: stock(0), other: stock(1), relations: list(obj({ from: who, to: who, value: int(-80, 80), note: text(160, 5) }), Math.min(24, count * 2)) }),
     maxTokens: 3000, temperature: 0.6, signal,
   });
-  for (const p of people) { const l = [...new Set(rest.parents?.[p.name] ?? [])]; if (l.length) p.parents = l; }
-  for (const { who, month } of rest.pregnant ?? []) { const p = people.find((x) => x.name === who); if (p) p.pregnant = month; }
-  for (const { pair, as } of rest.couples ?? []) { const [a, b] = pair.split(' | ').map((n) => people.find((p) => p.name === n)); if (a && b && !a.partner && !b.partner && !sameBlood(people, a.name, b.name)) { a.partner = { name: b.name, as }; b.partner = { name: a.name, as }; } }
   const exits: Record<string, Set<string>> = Object.fromEntries(names.map((n) => [n, new Set<string>()]));
   for (const pair of site.paths) { const [a, b] = pair.split(' | '); if (a && b) { exits[a]?.add(b); exits[b]?.add(a); } }
   // Every place has to be reachable from the first one.

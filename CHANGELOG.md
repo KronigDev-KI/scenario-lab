@@ -4,6 +4,16 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-02
+
+### Fixed
+
+- The fixed limit under 18 also holds for texts that only say who is a couple, such as "is married to" or "his wife". The structure never allowed it, but an idea or a description could say so.
+- Who belongs to whom in a new world follows the idea more closely. It was asked together with food, tools and relations, and the model mixed people up: it took a mother-in-law for the mother of both, which made a couple siblings and dropped the marriage, or paired somebody with the wrong person. Now it is a short question of its own, and two are only a couple if that holds for both.
+- Ideas that only say "in love", "married", "brothers" or "his wife" count as speaking of a family too.
+- The things and relations of a new world know its families.
+- Skipped time is told as a stretch of time and not as one moment, and a birth from before is not told a second time. Births, deaths and bad illnesses always reach the story, colds no longer crowd them out.
+
 ## [0.6.0] - 2027-01-01
 
 ### Added

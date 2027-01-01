@@ -10,8 +10,9 @@ import { adopt, barren, carrying, conceive, deliver, guardians, mayEnd, stillbor
 import { Intervention, intervene } from '../src/god.ts';
 import { texts } from '../src/i18n/index.ts';
 import { pass } from '../src/jump.ts';
+import { settled } from '../src/life.ts';
 import { type Brain, Sim } from '../src/sim.ts';
-import { advance, DAY, hurt, type Person, type World } from '../src/world.ts';
+import { advance, DAY, hurt, type Person, type World, type WorldEvent } from '../src/world.ts';
 import { draft, moment, verdict } from './fixture.ts';
 
 type Someone = Partial<DraftInput['people'][number]> & { name: string };
@@ -70,4 +71,11 @@ test('the user gives and takes illnesses', async () => {
   const w = world([{ name: 'Ada' }]), store = await Store.open(null), s = new Sim(store, await store.createRun('A', w), w, 0, brain), ada = () => by(s.world, 'Ada'), god = (a: unknown) => intervene(s, Intervention.parse(a));
   await god({ type: 'person', person: ada().id, ails: ['cancer', 'asthma'] }); assert.deepEqual(ailsOf(ada()), ['cancer', 'asthma']); await god({ type: 'person', person: ada().id, ails: ['asthma'], sterile: true }); assert.deepEqual(ailsOf(ada()), ['asthma']); assert.ok(ada().sterile);
   await god({ type: 'rules', illness: false }); assert.equal(s.world.rules.illness, false); const said = await store.events(s.id, { step: s.step, limit: 20 }); assert.ok(said.some((e) => e.text.includes('Krankheiten: Krebs, Asthma')) && said.some((e) => e.text.includes('Krankheiten an → aus')));
+});
+
+test('what is told of a long time keeps what matters, in order and with its day', () => {
+  const w = world([{ name: 'Ada' }]), at = (day: number, text: string, weight: number): WorldEvent => ({ t: day * 1440, kind: 'action', placeId: null, actorId: null, targetId: null, text, weight });
+  const l = settled(w, [at(1, 'Ada wird Mutter.', 3), at(2, 'Ada ist erkältet.', 0), ...Array.from({ length: 50 }, (_, i) => at(3 + i, `Kind ${i} wird älter.`, 1)), at(60, 'Ida stirbt.', 3)], 10);
+  assert.equal(l.length, 10); assert.equal(l[0], 'Tag 2: Ada wird Mutter.'); assert.equal(l.at(-1), 'Tag 61: Ida stirbt.'); assert.ok(l.every((x) => !x.includes('erkältet')));
+  assert.equal(texts('de').jump.lived('8 Monate', 'x'), 'In den letzten 8 Monaten: x'); assert.equal(texts('de').jump.lived('5 Stunden', 'x'), 'In den letzten 5 Stunden: x');
 });

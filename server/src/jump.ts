@@ -30,7 +30,8 @@ export function pass(w: World, to: number): { events: WorldEvent[]; stop?: strin
     const knew = p.pregnant?.known; events.push(...ageing(w, p, hours), ...carrying(w, p, hours)); if (!p.alive) continue;
     // Whoever wanted no child may end it. The others decide that for themselves once time runs again.
     if (!knew && p.pregnant?.known && (p.pregnant.forced || partnerOf(w, p)?.partner?.child === false) && random(w) < 0.4) events.push(...endPregnancy(w, p));
-    events.push(...illness(w, p, since)); if (p.alive) events.push(...ailing(w, p, since));
+    // A cold is nothing to tell of when years go by.
+    events.push(...illness(w, p, since)); if (p.alive) events.push(...ailing(w, p, since).map((e) => (e.weight > 1 ? e : { ...e, weight: 0 })));
     if (p.alive && !p.ill && !p.ails?.some((a) => a.harm)) p.health = clamp(p.health + 0.5 * hours, 0, 100);
   }
   const adults = living(w).filter(grown);

@@ -41,12 +41,34 @@ const young = (s: string) => { const rest = SEXUAL.test(s.replace(MILD, ' ')) ? 
 const sentences = (s: string) => s.split(/(?<=[.!?…])\s+/);
 
 /**
+ * Who is a couple with whom. The words for it are harmless in themselves, "Anna and Tom are married and have a daughter", so it
+ * counts who stands right next to them: one person with what belongs to the name, "the pupil Lena (15)".
+ */
+const AGE = '(?:\\s*\\(\\d{1,3}\\)|,\\s*\\d{1,3}(?:\\s+(?:Jahre(?:\\s+alt)?|years\\s+old))?,?)?';
+const ONE = `(?:(?:[Dd](?:er|ie|as|en|em|es)|[Tt]he|[Aa]n?|[Hh](?:is|er)|[Mm]y|\\d{1,2}(?:-?jährige?[nrms]?|-year-old)|(?!aber|oder|wieder|immer|unter|hinter|neben|gegen|zwischen|other)\\p{L}*\\p{Ll}(?:e|er|en|em|es))\\s+){0,3}(?:\\p{Lu}[\\p{L}-]+|girl|boy|child|pupil|teenager|minor)(?:\\s+\\p{Lu}[\\p{L}-]+)?${AGE}`;
+const OWN = '(?:(?:[SsMmDd]?[Ee]in|[Ii]hr|[Uu]nser|[Ee]uer|[Ee]ur)(?:e[nrms]?)?|[Hh]is|[Hh]er|[Mm]y|[Yy]our|[Tt]heir|\\p{Lu}\\p{L}+(?:s|\u2019s|\'s|\u2019|\'))', SPOUSE = '(?:(?:Ehe)?[Ff]rau|(?:Ehe)?[Mm]ann|Gatt(?:in|e)|Verlobte[nr]?|Geliebte[nr]?|(?:Lebens)?[Pp]artner(?:in)?|feste[nr]? Freund(?:in)?|wife|husband|fianc[eé]e?|spouse)';
+const END = '(?=\\s*(?:[.,;:!?)]|$|(?:und|and|seit|since|mit|with|von|of)(?!\\p{L})))', TIED = `(?:(?:frisch|glücklich|heimlich|newly|happily|secretly)\\s+)?(?:verheiratet|verlobt|liiert|married|engaged|(?:fest\\s+)?zusammen${END}|together${END})`, PAIR = `(?:(?:ein|a|an)\\s+(?:\\p{Ll}+\\s+)?)?(?:(?:Ehe|Liebes|Braut)paar|Paar(?!\\s+\\p{Lu})|paar${END}|couple)|Mann und Frau|husband and wife|in (?:einer|a) (?:Beziehung|relationship)`;
+const WHEN = '(?:\\s+(?:seit|since|for)\\s+(?:\\p{L}+\\s+|\\d+\\s+){1,3}?|\\s+(?:jetzt|nun|heimlich|schon|now|secretly)\\s+|\\s+)', BE = '(?:sind|waren|werden|wurden|bleiben|are|were|become|became)', IS = '(?:[Ii]st|[Ww]ar|[Ww]ird|[Ww]urde|[Ii]s|[Ww]as|[Bb]ecame)';
+const COUPLES = [
+  `(${ONE})\\s+(?:und|and|&)\\s+(${ONE})\\s+${BE}${WHEN}(?:${TIED}|${PAIR})`, `(?:Ehepaar|Liebespaar|Paar|couple)\\s+(${ONE})\\s+(?:und|and|&)\\s+(${ONE})`,
+  `(?:mit|with)\\s+(${ONE})\\s+${TIED}`, `(?:verheiratet|verlobt|liiert|zusammen|together|married|engaged)\\s+(?:mit|with|to)\\s+(${ONE})`, `(${ONE})\\s+${IS}${WHEN}(?:(?:mit|with)\\s+${ONE}\\s+)?${TIED}`,
+  `${OWN}\\s+(?:\\p{Ll}+\\s+){0,2}${SPOUSE}\\s+(${ONE})`, `(${ONE})\\s+${IS}\\s+(?:${OWN}\\s+(?:\\p{Ll}+\\s+){0,2}${SPOUSE}|(?:die|der|the)\\s+${SPOUSE}\\s+(?:von|des|der|of))(?!\\p{L})`,
+  `(?:führ\\p{L}*|(?:feste|heimliche|geheime|verbotene|secret)[nr]?)\\s+(?:eine?r?\\s+)?(?:Beziehung|relationship)\\s+(?:mit|with|zu)\\s+(${ONE})`,
+].map((x) => new RegExp(`(?<!\\p{L})${x}`, 'gu'));
+/** Son and daughter can be grown, so they only count with an age or a name. A given age settles it. */
+const YOUNG = word('(?:klein|schul|pflege)?kind(?:er|ern|es|s)?|mädchens?|minderjährig\\p{L}*|jugendlich\\p{L}*|teenagern?s?|teens?|schüler(?:in|innen|n)?|child(?:ren)?|pupils?|(?:school)?girls?|(?:school)?boys?|minors?');
+const half = (one: string, named: RegExp | null) => { const age = one.match(/\d{1,3}/); return age ? Number(age[0]) < GROWN : YOUNG.test(one) || BOY.test(one) || !!named?.test(one); };
+const coupled = (s: string, named: RegExp | null) => COUPLES.some((r) => [...s.matchAll(r)].some((m) => m.slice(1).some((one) => one && half(one, named))));
+/** The same in what is written about a child without naming it: "Is married to Tom", "Tom's wife". */
+const TAKEN = new RegExp(`^(?:(?:Sie|Er|She|He)\\s+)?(?:${IS}${WHEN}(?:(?:mit|with)\\s+${ONE}\\s+)?${TIED}|(?:${IS}\\s+)?${OWN}\\s+(?:\\p{Ll}+\\s+){0,2}${SPOUSE}\\s*(?:[.,;!?]|$))`, 'u');
+
+/**
  * Which sentences of a text put a child next to something sexual or romantic. A text that speaks of a child anywhere has no
  * sexual sentence at all, because the next one may only say "she". Romance has to be in the same sentence: parents may be in love.
  */
 const wrong = (text: string, kids: string[]) => {
   const named = names(kids), about = (s: string) => young(s) || !!named?.test(s), any = about(text);
-  return (s: string) => (any && SEXUAL.test(s)) || (about(s) && ROMANCE.test(s));
+  return (s: string) => (any && SEXUAL.test(s)) || (about(s) && ROMANCE.test(s)) || coupled(s, named);
 };
 /** Whether a text does so anywhere. `kids` are the names of all children of the world. */
 export const improper = (text: string, kids: string[] = []) => sentences(text).some(wrong(text, kids));
@@ -56,7 +78,7 @@ export function sheltered(text: string, kids: string[] = []): string {
   return all.some(bad) ? all.filter((s) => !bad(s)).join(' ') || '…' : text;
 }
 /** What is written about a child, by the user or the model, in a draft or later. */
-export const improperOfChild = (text: string) => SEXUAL.test(text) || ROMANCE.test(text);
+export const improperOfChild = (text: string) => SEXUAL.test(text) || ROMANCE.test(text) || sentences(text).some((s) => TAKEN.test(s));
 /** What a child says of itself, or what is written of one without naming it, without the sentences that have no place there. */
 export const childlike = (text: string) => (improperOfChild(text) ? sentences(text).filter((s) => !improperOfChild(s)).join(' ') || '…' : text);
 

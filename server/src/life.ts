@@ -7,7 +7,7 @@ import { texts } from './i18n/index.ts';
 import { ask, speech, text } from './llm.ts';
 import { bodyText, feeling, int, kinText, list, obj, situation, system, when, withKids, within } from './mind.ts';
 import { barred, childlike, grown, unfit } from './minors.ts';
-import { type Bond, clamp, living, type Person, person, place, relate, remember, type World, type WorldEvent } from './world.ts';
+import { type Bond, clamp, dayOf, living, type Person, person, place, relate, remember, type World, type WorldEvent } from './world.ts';
 
 /** The other one decides, with everything they know and feel, in a question of their own. Nobody else answers for them. */
 export async function answer(w: World, q: Question, signal?: AbortSignal): Promise<Answer> {
@@ -43,8 +43,13 @@ export async function grow(w: World, p: Person, signal?: AbortSignal): Promise<v
 }
 
 const BONDS = ['couple', 'engaged', 'married', 'separated'] as const;
+/** What of a long time is worth telling, in order and with its day. Small things only fill what births, deaths and bad illnesses leave. */
+export function settled(w: World, events: WorldEvent[], most = 40): string[] {
+  const told = new Set([...events.filter((e) => e.weight >= 2), ...events.filter((e) => e.weight === 1)].slice(0, most));
+  return events.filter((e) => told.has(e)).map((e) => texts(w.language).jump.on(dayOf(w, e.t), e.text));
+}
 /** What people made of a stretch of time that nobody decided in. What the rules have settled is given, the model only tells how they lived. */
-export async function drift(w: World, from: number, facts: string[], signal?: AbortSignal): Promise<WorldEvent[]> {
+export async function drift(w: World, from: number, events: WorldEvent[], signal?: AbortSignal): Promise<WorldEvent[]> {
   const t = texts(w.language), all = thinking(w), here = new Map(all.map((p) => [p, place(w, p.placeId)!])), span = t.jump.span((w.t - from) / 1440); if (!all.length) return [];
   const pairs = all.flatMap((a, i) => all.slice(i + 1).filter((b) => mayLove(w, a, b) && (partnerOf(w, a) === b || (!partnerOf(w, a) && !partnerOf(w, b) && (a.relations[b.id]?.value ?? 0) >= 15 && (b.relations[a.id]?.value ?? 0) >= 15))).map((b) => ({ a, b, key: `${a.name} | ${b.name}` }))).slice(0, 24);
   const couples = pairs.filter(({ a, b }) => partnerOf(w, a) === b && mayConceive(w, a, b));
@@ -53,24 +58,24 @@ export async function drift(w: World, from: number, facts: string[], signal?: Ab
   type Told = { memory: string; place: string; plan: string; mood: string };
   const r = await ask<{ story: string; people: Record<string, Told>; relations: { from: string; to: string; change: number; note: string }[]; bonds?: { pair: string; now: (typeof BONDS)[number] }[]; child?: Record<string, 'yes' | 'no' | 'open'> }>({
     system: t.jump.system({ premise: w.premise, tone: w.tone, kids: withKids(w) }),
-    user: t.jump.ask({ from: when(w, from), to: when(w, w.t), span, people: all.map((p) => `${p.name}, ${p.age}, ${p.role}. ${p.character} ${p.goal} [${bodyText(w, p)}]${ties(p) ? ` ${ties(p)}` : ''}`), before: before.map((m) => m.text), facts: facts.slice(-40), places: w.places.map((o) => o.name), pairs: pairs.length > 0, wants: couples.length > 0 }),
+    user: t.jump.ask({ from: when(w, from), to: when(w, w.t), span, people: living(w).map((p) => (infant(p) ? `${p.name}, ${p.age}, ${p.role}.` : `${p.name}, ${p.age}, ${p.role}. ${p.character} ${p.goal} [${bodyText(w, p)}]${ties(p) ? ` ${ties(p)}` : ''}`)), before: before.map((m) => t.jump.on(dayOf(w, m.t), m.text)), facts: settled(w, events), places: w.places.map((o) => o.name), pairs: pairs.length > 0, wants: couples.length > 0 }),
     schema: obj({
       story: text(900, 40), people: obj(Object.fromEntries(all.map((p) => [p.name, obj({ memory: text(260, 15), place: { enum: [here.get(p)!.name, ...within(w, here.get(p)!, Infinity, p).map((o) => o.name)] }, plan: text(160, 5), mood: text(40, 3) })]))),
       relations: list(obj({ from: { enum: all.map((p) => p.name) }, to: { enum: all.map((p) => p.name) }, change: int(-40, 40), note: text(140, 5) }), all.length > 1 ? Math.min(12, all.length * 2) : 0),
       ...(pairs.length && { bonds: list(obj({ pair: { enum: pairs.map((x) => x.key) }, now: { enum: BONDS } }), Math.min(4, pairs.length)) }), ...(couples.length && { child: obj(Object.fromEntries(couples.map((x) => [x.key, { enum: ['yes', 'no', 'open'] }]))) }),
     }), maxTokens: 700 + 170 * all.length, temperature: 0.65, signal,
   });
-  const events: WorldEvent[] = [], fine = (s: string, p: Person) => (grown(p) ? s : childlike(s)), fits = !unfit(w, r.story, living(w));
-  events.push({ t: w.t, kind: 'world', placeId: null, actorId: null, targetId: null, text: fits ? r.story : t.jump.passes(span), weight: 2 });
+  const out: WorldEvent[] = [], fine = (s: string, p: Person) => (grown(p) ? s : childlike(s)), fits = !unfit(w, r.story, living(w));
+  out.push({ t: w.t, kind: 'world', placeId: null, actorId: null, targetId: null, text: fits ? r.story : t.jump.passes(span), weight: 2 });
   for (const p of all) {
     const x = r.people[p.name]; if (!x) continue;
     const to = w.places.find((o) => o.name === x.place); if (to) p.placeId = to.id;
     remember(p, w.t, t.jump.lived(span, fine(x.memory, p)), 3.5); p.plan = fine(x.plan, p); p.mood = fine(x.mood, p); p.reflectedAt = w.t;
   }
-  for (const x of r.relations) { const a = all.find((p) => p.name === x.from), b = all.find((p) => p.name === x.to); if (a && b && a !== b && x.change) { const e = relate(w, a, b, x.change, grown(a) && grown(b) ? x.note : childlike(x.note)); if (e) events.push(e); } }
+  for (const x of r.relations) { const a = all.find((p) => p.name === x.from), b = all.find((p) => p.name === x.to); if (a && b && a !== b && x.change) { const e = relate(w, a, b, x.change, grown(a) && grown(b) ? x.note : childlike(x.note)); if (e) out.push(e); } }
   for (const x of r.bonds ?? []) {
     const pair = pairs.find((y) => y.key === x.pair); if (!pair) continue;
-    const { a, b } = pair, mates = partnerOf(w, a) === b, was: Bond | undefined = mates ? a.partner!.as : undefined, f = t.family, say = (s: string, weight: number) => events.push({ t: w.t, kind: 'action', placeId: a.placeId, actorId: a.id, targetId: b.id, text: s, weight });
+    const { a, b } = pair, mates = partnerOf(w, a) === b, was: Bond | undefined = mates ? a.partner!.as : undefined, f = t.family, say = (s: string, weight: number) => out.push({ t: w.t, kind: 'action', placeId: a.placeId, actorId: a.id, targetId: b.id, text: s, weight });
     if (x.now === 'separated') { if (!mates) continue; say((was === 'married' ? f.divorces : f.parts)(a.name, b.name), 3); part(a, b); for (const [p, o] of [[a, b], [b, a]] as const) { remember(p, w.t, (was === 'married' ? f.youDivorce : f.youPart)(o.name), 5); relate(w, p, o, -25, ''); } continue; }
     if (x.now === was || was === 'married' || (!mates && (partnerOf(w, a) || partnerOf(w, b))) || !mayLove(w, a, b)) continue;
     join(w, a, b, x.now); const [told, you] = x.now === 'married' ? [f.wed, f.youWed] : x.now === 'engaged' ? [f.engaged, f.youEngaged] : [f.couple, f.youCouple];
@@ -79,5 +84,5 @@ export async function drift(w: World, from: number, facts: string[], signal?: Ab
   for (const { a, b, key } of couples) { const wish = r.child?.[key]; if (wish && partnerOf(w, a) === b) for (const p of [a, b]) { if (wish === 'open') delete p.partner!.child; else p.partner!.child = wish === 'yes'; } }
   // The small ones are where somebody looks after them.
   for (const c of living(w)) if (infant(c)) { const o = parentsOf(w, c).find((p) => p.alive) ?? all.find((p) => c.raisedBy?.includes(p.id)) ?? all.find(grown); if (o) c.placeId = o.placeId; }
-  return events;
+  return out;
 }
