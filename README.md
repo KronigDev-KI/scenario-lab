@@ -54,7 +54,7 @@ The server listens on this computer only. If you open it to your network with `H
 Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
 
 ```
-docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.4.0
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.5.0
 ```
 
 Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:
@@ -90,11 +90,22 @@ Measured on one machine with 128 GB of shared memory, eight people deciding in t
 
 | Model | Per decision, first / later rounds | Tokens/s | Writing |
 |---|---|---|---|
+| Mistral 5 Nano 95B A7B Unbound, MXFP4 | 2.4 to 5.0 s / 2.4 to 2.5 s | 25 to 50 | Short, clean German. Keeps track of things and doors best |
 | Qwen4 35B A3B Heretic v3, Q4_K_XL | 2.8 to 3.4 s / 1.6 to 3.2 s | 49 to 69 | Lively, best characters. German has an odd word now and then |
 | Gemma 4 26B A4B Heretic, Q5_K_M | 3.0 to 5.2 s / 1.9 to 3.2 s | 37 to 63 | Clean, but flat and short |
 | Hy4.1 flash Abliterated, IQ2_CH | 16 to 27 s / 7.7 s | 7 to 15 | Most natural German, too slow for a crowd |
 
-`node server/tools/bench.ts <exported world>` repeats this with any world. Export it first and pause everything that runs.
+How often the game master gets it right decides whether a world stays believable. In 74 short scenes, this many ended with every thing and every person where they belong:
+
+| Model | At once | After thinking for up to 400 tokens |
+|---|---|---|
+| Mistral 5 Nano 95B A7B Unbound | 99 % | 95 % |
+| Qwen4 35B A3B Heretic v3 | 85 % | 89 % |
+| Gemma 4 26B A4B Heretic | 55 % | 76 % |
+
+`LLM_THINK=400` lets the game master think first. It helps models that make many mistakes, and can make a scene take up to two thirds longer.
+
+`node server/tools/bench.ts <exported world>` repeats the first table with any world. Export it first and pause everything that runs.
 
 Hy4.1 needs `llama-server` build b12808 with `-lm mmap -lzm on`. Newer builds reject the file, and without these flags its 63 GB of embeddings are copied into memory.
 

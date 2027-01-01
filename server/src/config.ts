@@ -11,6 +11,8 @@ export const config = {
   llmCa: env.LLM_CA || null,
   llmInsecure: env.LLM_INSECURE_TLS === 'true',
   concurrency: Number(env.LLM_CONCURRENCY ?? 6),
+  /** How many tokens the game master may think before it decides what comes of an act. 0 is off. */
+  think: Number(env.LLM_THINK ?? 0),
   timeoutMs: Number(env.LLM_TIMEOUT_MS ?? 300_000),
   port: Number(env.PORT ?? 7300),
   host: env.HOST ?? '127.0.0.1',

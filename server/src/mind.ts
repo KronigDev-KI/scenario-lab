@@ -3,9 +3,10 @@ import { canTalk, allMoves, legalMoves, menu, others, type Move, witness } from 
 import { aware, bodyLook, bodyName, burden, type Deed, deadAt, deeds, doTo, foul, hasBlade, helpless, holders, human, itemName, knockOut, letGo, liftable, lockedIn, nerve, type Part, rouse, sicken, smellAt, soothe, spoiled, stageOf, takePart, travel, visibleDead } from './body.ts';
 import { type Language, texts } from './i18n/index.ts';
 import { doorsOf, handy, hasKey, isKey, type KeySpot, opensBy, putKey, setDoor, ways } from './doors.ts';
+import { config } from './config.ts';
 import { UserError } from './errors.ts';
 import { ask, prose, text, type Schema } from './llm.ts';
-import { type Gender, slots, withNames } from './cast.ts';
+import { type Gender, slots, withAges, withNames } from './cast.ts';
 import { building, buried, fit, furnish, HOUSEHOLD, sensible, SETTINGS, settle, type Setting, type Side } from './map.ts';
 import { GROUNDS, type Item, FURNITURE, ITEM_KINDS, type ItemKind, type Person, type Place, type Trap, type World, type WorldEvent, clamp, clockOf, connect, dayOf, disconnect, hurt, itemsOf, living, newId, person, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
 
@@ -67,7 +68,7 @@ export const decide = (w: World, p: Person, signal?: AbortSignal, mute = false) 
 /* ---------- consequences in the open world ---------- */
 
 export type Effect =
-  | { kind: 'item_new' | 'food_new'; name: string; qty: number; type: ItemKind; /** Some small thing that is always there in such a place, pocketed in passing. */ found?: true } | { kind: 'item_gone' | 'broken' | 'takes'; name: string; qty: number } | { kind: 'gives'; name: string; qty: number; to: string } | { kind: 'puts'; name: string; qty: number; hidden: boolean; /** Left out, it is where the act happens. */ place?: string; /** Nobody knows where it lies. */ lost?: boolean }
+  | { kind: 'item_new' | 'food_new'; name: string; qty: number; type: ItemKind; /** Who has it in the end, or where it lies. */ at?: string; /** Some small thing that is always there in such a place, pocketed in passing. */ found?: true } | { kind: 'item_gone' | 'broken' | 'takes'; name: string; qty: number; /** Out of the pocket of somebody the act is about. */ pocket?: true } | { kind: 'gives'; name: string; qty: number; to: string } | { kind: 'puts'; name: string; qty: number; hidden: boolean; /** Left out, it is where the act happens. */ place?: string; /** Nobody knows where it lies. */ lost?: boolean }
   | { kind: 'cook'; name: string; how: 'cooked' | 'smoked' | 'dried' } | { kind: 'poison'; name: string; qty: number; deadly: boolean }
   | { kind: 'trap'; what: string; place: string; goes_off: 'after_minutes' | 'someone_enters' | 'item_taken'; minutes: number; item: string } | { kind: 'trap_gone'; what: string }
   | { kind: 'stress'; who: string; points: number }
@@ -114,7 +115,9 @@ export function effects(w: World, items: Item[], by: Person | null, big: boolean
   const people = { enum: living(w).map((p) => p.name) }, places = { enum: w.places.map((p) => p.name) }, label = (i: Item) => itemName(w, i, by), set = (l: Item[]) => ({ enum: [...new Set(l.map(label))] });
   const facts = w.places.flatMap((p) => p.facts);
   // Food is an effect of its own, or in a hungry world every rope and every crate becomes something to eat.
-  const fresh = (kind: string, type: ItemKind[]) => obj({ kind: { const: kind }, name: text(40, 2), qty: int(1, big ? 30 : 3), type: { enum: type } });
+  // What is made for somebody is theirs in the end.
+  const mates = by ? present(w, by.placeId).filter((o) => o !== by).map((o) => o.name) : [];
+  const fresh = (kind: string, type: ItemKind[]) => obj({ kind: { const: kind }, name: text(40, 2), qty: int(1, big ? 30 : 3), type: { enum: type }, ...(by && { at: { enum: [by.name, ...mates, place(w, by.placeId)!.name] } }) });
   const kinds: Schema[] = [fresh('item_new', ITEM_KINDS.filter((k) => !MEAL.has(k))), fresh('food_new', [...MEAL]), obj({ kind: { const: 'fact_new' }, place: places, text: text(110, 5) })];
   if (living(w).length) kinds.push(obj({ kind: { const: 'stress' }, who: people, points: int(-40, 40) }));
   if (by) {
@@ -137,7 +140,7 @@ export function effects(w: World, items: Item[], by: Person | null, big: boolean
     if (raw.length) kinds.push(obj({ kind: { const: 'cook' }, name: set(raw), how: { enum: ['cooked', 'smoked', 'dried'] } }));
     if (traps.length) kinds.push(obj({ kind: { const: 'trap_gone' }, what: { enum: traps.map((x) => x.what) } }));
   }
-  return list({ anyOf: kinds }, big ? 8 : 4) as Schema;
+  return list({ anyOf: kinds }, big || ALL.test(what) ? 8 : 5) as Schema;
 }
 
 /** What somebody leaves ready to go off later. It is a decision of its own: among the effects a running fuse was often only noted down as a trace, and never went off. */
@@ -189,24 +192,31 @@ export function applyEffects(w: World, effects: Effect[], placeId: string, by: P
     mixed = { ...mixed, ...(i.taint && { taint: { ...i.taint, knows: still(i.taint.knows) } }), ...(human(i) && { from: i.from, part: i.part, knows: still(i.knows) }), ...(i.age !== undefined && { age: i.age, state: 'cooked' as const }) };
     useUp(w, i, e.qty);
   };
-  // What changes hands or goes into a trap is not used up as well.
-  const moved = new Set(effects.flatMap((e) => (e.kind === 'takes' || e.kind === 'gives' || e.kind === 'puts' ? [e.name] : e.kind === 'trap' ? [e.item] : [])));
-  for (const e of effects) if ((e.kind === 'item_gone' || e.kind === 'broken') && !moved.has(e.name)) use(e);
-  for (const e of effects) switch (e.kind) {
-    case 'item_gone': case 'broken': break;
-    case 'takes': { const i = by && near(e.name); if (i && i.ownerId !== by.id) transfer(w, i, e.qty, { ownerId: by.id }); break; }
-    case 'gives': { const i = by && near(e.name), o = present(w, placeId).find((x) => x.name === e.to); if (i && o) transfer(w, i, e.qty, { ownerId: o.id }); break; }
-    case 'puts': { const i = by && near(e.name); if (i) transfer(w, i, e.qty, { placeId: (e.place && at(e.place)?.id) || placeId, ...(e.hidden && { hiddenBy: e.lost ? 'world' : by.id }) }); break; }
+  // First what somebody takes, then what they use up or make of it, and last what leaves their hands again. In any other order a thing goes twice or comes back.
+  const turn = (e: Effect) => (e.kind === 'takes' ? 0 : e.kind === 'gives' ? 2 : e.kind === 'puts' ? 3 : 1), steps = effects.map((e, i) => ({ e, i })).sort((a, b) => turn(a.e) - turn(b.e) || a.i - b.i).map((x) => x.e);
+  const stock = (n: string) => (by ? itemsOf(w, by.id).filter((i) => label(i) === n).reduce((sum, i) => sum + i.qty, 0) : 0), due = (n: string) => effects.reduce((sum, e) => sum + ((e.kind === 'gives' || e.kind === 'puts') && e.name === n ? e.qty : e.kind === 'trap' && e.item === n ? 1 : 0), 0);
+  /** Moves things pile by pile: out of their own pocket, and only if there is nothing in it from where it lies. */
+  const move = (n: string, qty: number, to: Parameters<typeof transfer>[3]) => { let left = qty; for (let i = own(n); i && left > 0; i = own(n)) left -= transfer(w, i, left, to); const i = left === qty ? lies(n) ?? (by ? nextDoor(w, by).find((x) => label(x) === n) : undefined) ?? (effects.some((e) => e.kind === 'gives' && e.name === n && to.ownerId === undefined) ? undefined : pocket(n)) : undefined; if (i) transfer(w, i, left, to); };
+  /** Out of somebody's pocket only if it is about them, or if there is none to be had without that. */
+  const fetched = (n: string, theirs?: boolean) => (theirs ? pocket(n) : undefined) ?? lies(n) ?? (by ? nextDoor(w, by).find((x) => label(x) === n) : undefined) ?? pocket(n);
+  if (by) for (const e of steps) if (e.kind === 'takes') { let left = e.qty; for (let i = fetched(e.name, e.pocket); i && left > 0; i = fetched(e.name, e.pocket)) left -= transfer(w, i, left, { ownerId: by.id }); }
+  // What changes hands or goes into a trap is not used up as well: only what is left of it can be.
+  let eaten = 0;
+  for (const e of steps) if (e.kind === 'item_gone' || e.kind === 'broken') { const out = due(e.name), qty = out || (!by && effects.some((x) => 'name' in x && x.name === e.name && x.kind === 'takes')) ? Math.min(e.qty, stock(e.name) - out) : e.qty; if (qty > 0) { const i = near(e.name); if (i && MEAL.has(i.kind)) eaten += Math.min(qty, i.qty); use({ name: e.name, qty }); } }
+  for (const e of steps) switch (e.kind) {
+    case 'item_gone': case 'broken': case 'takes': break;
+    case 'gives': { const o = by && present(w, placeId).find((x) => x.name === e.to); if (o) move(e.name, e.qty, { ownerId: o.id }); break; }
+    case 'puts': if (by) move(e.name, e.qty, { placeId: (e.place && at(e.place)?.id) || placeId, ...(e.hidden && { hiddenBy: e.lost ? 'world' : by.id }) }); break;
     case 'item_new': case 'food_new': { // A person cannot conjure more of what already exists; only an event may bring supplies.
       const meal = e.type === 'food' || e.type === 'drink', twin = by && e.found ? w.items.find((x) => x.placeId === placeId && !x.hiddenBy && alike(x.name, e.name)) : undefined;
       if (twin) { transfer(w, twin, 1, { ownerId: by!.id }); break; }
-      if (by && !e.found && ((!(meal && mixed.from) && w.items.some((x) => alike(x.name, e.name))) || (!mixed.from && ((REMAINS.test(e.name) && (deadAt(w, placeId).length || present(w, placeId).some((o) => o.health < 50))) || (meal && ofBody(w, placeId, e.name)))))) break;
+      if (by && !e.found && ((!(meal && (mixed.from || eaten)) && w.items.some((x) => alike(x.name, e.name))) || (!mixed.from && ((REMAINS.test(e.name) && (deadAt(w, placeId).length || present(w, placeId).some((o) => o.health < 50))) || (meal && ofBody(w, placeId, e.name)))))) break;
       // Nobody files a key that opens nothing. An event may bring one, and then it fits.
       if (by && isKey(e.name) && w.places.some((o) => o.locked !== undefined)) break;
       const opens = by ? undefined : opensBy(w, e.name);
-      const qty = meal && mixed.from ? Math.min(e.qty, flesh) : e.qty; if (!qty) break;
+      const qty = meal && mixed.from ? Math.min(e.qty, flesh) : meal && eaten && w.items.some((x) => alike(x.name, e.name)) ? Math.min(e.qty, eaten) : e.qty; if (!qty) break;
       if (meal && mixed.from) flesh -= qty;
-      w.items.push({ id: newId(w, 'i'), name: meal && mixed.from && (LIMBS.test(e.name) || w.people.some((x) => !x.alive && e.name.toLowerCase().includes(x.name.split(' ')[0]!.toLowerCase()))) ? t.items.flesh.cooked : whole(e.name), kind: e.type, qty, placeId: by ? null : placeId, ownerId: by?.id ?? null, hiddenBy: null, ...(opens && { opens }), ...(meal ? mixed : {}), ...(e.type === 'drink' && !mixed.taint && foul(w, placeId) && { taint: { harm: 30, by: null, knows: [] } }) });
+      w.items.push({ id: newId(w, 'i'), name: meal && mixed.from && (LIMBS.test(e.name) || w.people.some((x) => !x.alive && e.name.toLowerCase().includes(x.name.split(' ')[0]!.toLowerCase()))) ? t.items.flesh.cooked : whole(e.name), kind: e.type, qty, ...(!by || (e.at && at(e.at)?.id === placeId) ? { placeId, ownerId: null } : { placeId: null, ownerId: present(w, placeId).find((x) => x.name === e.at)?.id ?? by.id }), hiddenBy: null, ...(opens && { opens }), ...(meal ? mixed : {}), ...(e.type === 'drink' && !mixed.taint && foul(w, placeId) && { taint: { harm: 30, by: null, knows: [] } }) });
       break;
     }
     case 'cook': { const i = near(e.name); if (i?.part === 'flesh') { if (spoiled(i)) i.age = 1e6; i.state = e.how; if (Object.values(t.items.flesh).includes(i.name)) i.name = t.items.flesh[e.how]; } break; }
@@ -360,7 +370,8 @@ export function agree(w: World, story: string, near: Person[], dies: Set<Person>
 }
 /** Whether a text speaks of a thing, by any part of its name: "the knife" is the "kitchen knife", "das Geld" the "Geldbündel". */
 function speaks(story: string, name: string) {
-  const words = (x: string) => x.toLowerCase().split(/[^\p{L}]+/u).filter((y) => y.length > 2), said = words(story);
+  // "Bücher" are books as well as "Buch".
+  const words = (x: string) => x.toLowerCase().replace(/[äöü]/g, (c) => ({ ä: 'a', ö: 'o', ü: 'u' })[c]!).split(/[^\p{L}]+/u).filter((y) => y.length > 2), said = words(story);
   return words(name).some((x) => said.some((y) => y.startsWith(x.slice(0, Math.max(4, x.length - 2))) || (y.length > 3 && (x.startsWith(y) || x.endsWith(y)))));
 }
 /** The things an act is about, if it names them. A list with everything on it tempts the model to take whatever stands first. */
@@ -368,16 +379,29 @@ function about(what: string, l: Item[], name: (i: Item) => string): Item[] { con
 /** Acts that are after something, acts that leave something behind, and acts that go for a lock. */
 const GETS = /(?<!\p{L})(?:mit|weg|ab|ein|auf|heraus|raus|zusammen)?(?:ge)?(?:nehm|nimm|nahm|hol|steck|such|durchsuch|durchwühl|pack|klau|stehl|stiehl|entwend|überfall|greif|schnapp|besorg|sammel|sammle|hebe?(?!l)|take|grab|fetch|pocket|search|look for|steal|rob|snatch|seize|get|gather|collect|pick up|find)/iu;
 /** "Set to thirty minutes", "in half an hour": a fuse runs as long as the words say. */
-const NUMBERS: Record<string, number> = { ein: 1, eine: 1, einer: 1, einem: 1, one: 1, a: 1, an: 1, zwei: 2, two: 2, drei: 3, three: 3, vier: 4, four: 4, fünf: 5, five: 5, sechs: 6, six: 6, sieben: 7, seven: 7, acht: 8, eight: 8, neun: 9, nine: 9, zehn: 10, ten: 10, zwölf: 12, twelve: 12, fünfzehn: 15, fifteen: 15, zwanzig: 20, twenty: 20, fünfundzwanzig: 25, 'twenty-five': 25, dreißig: 30, thirty: 30, vierzig: 40, forty: 40, fünfundvierzig: 45, 'forty-five': 45, fünfzig: 50, fifty: 50, sechzig: 60, sixty: 60, neunzig: 90, ninety: 90 };
+const NUMBERS: Record<string, number> = { ein: 1, eine: 1, einen: 1, eines: 1, einer: 1, einem: 1, one: 1, a: 1, an: 1, zwei: 2, two: 2, drei: 3, three: 3, vier: 4, four: 4, fünf: 5, five: 5, sechs: 6, six: 6, sieben: 7, seven: 7, acht: 8, eight: 8, neun: 9, nine: 9, zehn: 10, ten: 10, zwölf: 12, twelve: 12, fünfzehn: 15, fifteen: 15, zwanzig: 20, twenty: 20, fünfundzwanzig: 25, 'twenty-five': 25, dreißig: 30, thirty: 30, vierzig: 40, forty: 40, fünfundvierzig: 45, 'forty-five': 45, fünfzig: 50, fifty: 50, sechzig: 60, sixty: 60, neunzig: 90, ninety: 90 };
 export function minutesIn(s: string): number | undefined {
   if (/halben? stunde|half an hour/iu.test(s)) return 30; if (/dreiviertelstunde|three quarters of an hour/iu.test(s)) return 45; if (/viertelstunde|quarter of an hour/iu.test(s)) return 15;
   const m = /(\d+|[\p{L}-]+)[ -](minuten?|minutes?|stunden?|hours?)(?!\p{L})/iu.exec(s), n = m && (/\d/.test(m[1]!) ? Number(m[1]) : NUMBERS[m[1]!.toLowerCase()]);
   return n ? clamp(/^[sh]/iu.test(m[2]!) ? n * 60 : n, 1, 2880) : undefined;
 }
+/** How many of a thing an act speaks of at most: "three of the six bottles". Without a number it stays open. */
+export function numberOf(what: string, name: string): number | undefined {
+  const words = what.toLowerCase().split(/[^\p{L}\d-]+/u).filter(Boolean); let most: number | undefined;
+  // "... and pocket a third one": then the number before it is not all of it.
+  if (/(?<!\p{L})(?:noch|weiter\p{L}*|zusätzlich\p{L}*|(?:zweit|dritt|viert|fünft|sechst)e[nrs]?|another|more|extra|second|third|fourth|fifth)(?!\p{L})/iu.test(what)) return undefined;
+  words.forEach((x, i) => { const n = /^\d+$/.test(x) ? Number(x) : NUMBERS[x], next = words.slice(i + 1, i + 4), at = next.findIndex((y) => speaks(y, name)); if (n && at >= 0 && !next.slice(0, at).some((y) => /^(?:paar|dutzend|few|couple|dozen)/u.test(y))) most = Math.max(most ?? 0, n); });
+  return most;
+}
 /** Whoever only waits, with a charge in their hand or not, has set nothing up. "I hide behind the door" is no thing put away. */
 const LURKS = /(?<!\p{L})(?:ab|er)?(?:wart|lauer)|(?<!\p{L})(?:wait|lurk|ambush)/iu, SETS = /spann|bau|befestig|bind|install|verkabel|verdraht|zünder|präparier|(?<!\p{L})(?:set|rig|wire|attach|arm|plant|fuse|timer)(?!\p{L})/iu, MYSELF = /\p{L}*(?:versteck|stell|leg|setz|hide|place|lay|put)\p{L}* (?:mich|sich|myself|himself|herself)/giu;
 /** Whoever makes something uses up what it is made of, and whoever eats uses up the meal. */
 const MAKES = /(?<!\p{L})(?:\p{L}{0,5}(?:bau|bastel|mach|koch|brat|back|näh|knüpf|bind|fessel|brenn|zünd|heiz|füll|misch|rühr|schütt|gieß|benutz|verwend|reparier|flick|versorg|behandel)|iss|esse|trink|schluck|vergift|eat|drink|swallow|make|build|cook|bake|sew|tie|burn|light|mix|pour|stir|poison|use|using|repair|fix|mend|treat|bandage)/iu;
+/** "I lay all my food on the table": everything of the kind goes, also what nobody lists. */
+const allOfIt = (what: string) => PUTS.test(what) && ALL.test(what) && /(?<!\p{L})(?:alles?|allen|ganze[ns]?|sämtlich\p{L}*|all|whole|every\p{L}*)(?!\p{L})/iu.test(what);
+/** "I drink it", "she eats", and not "something to eat". */
+const INGESTS = /(?<!\p{L})(?:(?:auf)?(?:esse|isst|iss)|(?:aus)?trink(?:e|t)|schluck(?:e|t)|(?<!to )(?:eat|drink|swallow)s?)(?!\p{L})/iu, GIVES = /(?<!\p{L})(?:über|ab|weiter|zurück)?(?:geb|gib|reich|schenk|drück|give|hand|pass)/iu;
+const HIDES = /versteck|verberg|verbirg|(?<!\p{L})(?:hid(?:e|es|ing)|stash)/iu, TRAPS = /falle|schling|grube|(?<!\p{L})mine|bombe|spreng|granate|stolper|gift|trap|snare|bomb|explosive|grenade|trip|poison/iu;
 /** How things come out of a pocket, and how they get lost. */
 const PULLS = /(?<!\p{L})(?:\p{L}{0,7}zieh|\p{L}{0,7}zog|pull|slip\p{L}* .* out)/iu, LOSES = /verlier|verlor|(?<!\p{L})(?:ent)?(?:fällt|fiel|gleitet|rutscht)|(?<!\p{L})(?:lose|lost|drop|fall|fell)/iu;
 const PUTS = /(?<!\p{L})(?:hin|ab|weg|zurück)?(?:ge)?(?:leg|versteck|stell|schieb|deponier|werf|wirf|lass|häng|bring|räum|vergrab|füll|put|hide|lay|place|drop|leave|throw|hang|stash|bury|fill)/iu, OPENS = /schlüssel|schloss|(?:auf|ab)(?:zu)?schließ|schließ\p{L}*\s[^.,;]*(?<!\p{L})ab(?!\p{L})|schließ\p{L}*\s.*(?<!\p{L})auf(?!\p{L})|aufbrech|brech\p{L}*\s.*(?<!\p{L})auf(?!\p{L})|knack|unlock|(?<!\p{L})(?:locks?|keys?|break|pry|force)(?!\p{L})/iu;
@@ -405,7 +429,7 @@ function sound(w: World, a: Act, v: Verdict): Effect[] {
     if (keeps(e) || stays(e) || (failed && !blast && GAINS.includes(e.kind))) return false;
     if (assault && e.kind === 'fact_new') return false;
     // The model sometimes empties all pockets on the way: things only go where somebody speaks of them.
-    if (e.kind === 'puts' || e.kind === 'gives') return speaks(story, e.name);
+    if (e.kind === 'puts' || e.kind === 'gives') return speaks(story, e.name) || (e.kind === 'puts' && allOfIt(a.what));
     // "She packs all the food" names nothing, and for what comes out of a pocket there are many words.
     if (e.kind === 'takes') return speaks(story, e.name) || ALL.test(story) || w.items.some((i) => i.ownerId && i.ownerId !== a.by && i.name === e.name);
     if (e.kind === 'item_new' && e.found) return !DEAR.test(e.name);
@@ -458,16 +482,19 @@ export async function judge(w: World, a: Act, signal?: AbortSignal): Promise<Ver
   // Only an act that is after something gets the question, or whoever ties somebody up takes their money as well.
   const around = p ? [...items.filter((i) => i.ownerId !== p.id), ...pockets, ...fetch] : [], title = (i: Item) => itemName(w, i, p), after = GETS.test(a.what) || ALL.test(a.what);
   const wanted = after ? about(a.what, ALL.test(a.what) || EATS.test(a.what) ? around : around.filter((i) => !MEAL.has(i.kind) || speaks(a.what, title(i))), title) : around.filter((i) => speaks(a.what, title(i)));
-  const lying = [...wanted.reduce((m, i) => m.set(title(i), Math.min(50, (m.get(title(i)) ?? 0) + i.qty)), new Map<string, number>())].slice(0, 16);
+  // How much of each thing they have on them in the end, next to what they have now. Where it came from and what is left there follows from that, so nothing is counted twice.
+  const count = (l: Item[]) => l.reduce((m, i) => m.set(title(i), (m.get(title(i)) ?? 0) + i.qty), new Map<string, number>()), lies = count(wanted), has = count(p ? itemsOf(w, p.id) : []);
+  const ledger = [...new Set([...lies.keys(), ...(p ? itemsOf(w, p.id) : []).filter((i) => !i.opens && (speaks(a.what, title(i)) || allOfIt(a.what))).map(title)])].slice(0, 16).map((n) => ({ n, key: `${n} (${t.gm.before(has.get(n) ?? 0)})`, had: has.get(n) ?? 0, there: lies.get(n) ?? 0 }));
   const shape = (force: unknown, hit: Record<string, unknown>, forced: Place[], outcome: string[], fails = false) => obj({
     hurdle: text(90, 3),
     ...(locks.length && { opens_door: forced.length ? { enum: forced.map((o) => o.name) } : { const: '-' } }), ...(forced.length && { door_after: { enum: ['broken', 'unlocked'] } }),
     force, outcome: { enum: outcome }, secret: { type: 'boolean' }, ...(keyed.length && !fails && { doors_after: obj(Object.fromEntries(keyed.map((o) => [o.name, { enum: o === here ? ['locked_from_outside', 'locked_from_inside', 'open'] : ['locked', 'open'] }]))) }), ...(p && !fails && force !== BLAST && { later: left(w, [...items, ...pockets, ...fetch], p) }), ...(rooms.length && !fails && { shuts_in: { enum: ['-', ...rooms.map((o) => o.name)] } }), ...hit,
     ...(corpses.length && { bodies: list({ anyOf: corpses.map(({ x, done, parts }) => obj({ who: { const: x.name }, done: done.length ? list({ enum: done }, 2) : list({ enum: ['-'] }, 0), ...(parts.length && { takes: list(obj({ part: { enum: parts }, qty: int(1, Math.max(1, Math.min(20, Math.ceil(a.minutes / 6)))) }), 3) }) })) }, corpses.length) }),
-    ...(lying.length && !fails && { gets: obj(Object.fromEntries(lying.map(([n, most]) => [n, int(0, most)]))) }),
     effects: fails ? { ...losses, items: { anyOf: losses.items.anyOf.filter((k) => !GAINS.includes(k.properties.kind.const)) } } : changes,
     endsIn: { anyOf: [{ enum: [here.name, ...(forced.length ? reachable(forced) : far)] }, ...(p && w.places.length < MOST_PLACES && (forced.length || !locks.includes(here)) ? [obj({ name: text(28, 3), description: text(200, 10), ground: { enum: GROUNDS }, indoor: { type: 'boolean' } })] : [])] },
     weight: int(0, 3), result: text(260, 15), dead_now: list(reach.length ? { enum: reach.map((o) => o.name) } : { enum: ['-'] }, Math.min(reach.length, 12)),
+    // Counted after the text: before it the model notes down what is picked up on the way as well.
+    ...(ledger.length && !fails && { has_after: obj(Object.fromEntries(ledger.map((l) => [l.key, int(0, Math.min(50, l.had + l.there))]))) }),
     // What somebody finds in a drawer comes up while the text is written, so it is asked for afterwards, or it would be there in words only.
     ...(after && !fails && { pocketed: list(text(28, 3), 4) }),
   });
@@ -481,20 +508,49 @@ export async function judge(w: World, a: Act, signal?: AbortSignal): Promise<Ver
   const free = OPENS.test(a.what) ? [here, ...within(w, here, steps, p)].filter((o) => o && !o.locked && !keyed.includes(o)) : [], said = free.filter((o) => speaks(a.what, o.name)), loose = said.length ? said : free.filter((o) => o === here);
   const secretly = (knows?: string[]) => (p && !knows?.includes(p.id) ? ` [${t.gm.unknown}]` : '');
   const thing = (i: Item) => `${i.qty}x ${itemName(w, i, p)}${i.taint && !(p && i.taint.knows.includes(p.id)) ? ` [${t.items.tainted}${secretly(i.taint.knows)}]` : ''}`;
-  const { hits, endsIn: end, later, shuts_in, gets = {}, pocketed = [], doors_after: doors, hurdle: _, ...r } = await ask<Omit<Verdict, 'endsIn' | 'doors_after'> & { endsIn: string | Found; shuts_in?: string; gets?: Record<string, number>; pocketed?: string[]; doors_after?: Record<string, string>; hits?: Record<string, Fate['body']>; hurdle?: string; later?: { goes_off: 'never' | 'as_before' } | Omit<Extract<Effect, { kind: 'trap' }>, 'kind'> }>({
+  const { hits, endsIn: end, later, shuts_in, has_after: counted, pocketed = [], doors_after: doors, hurdle: _, ...r } = await ask<Omit<Verdict, 'endsIn' | 'doors_after'> & { endsIn: string | Found; shuts_in?: string; has_after?: Record<string, number>; pocketed?: string[]; doors_after?: Record<string, string>; hits?: Record<string, Fate['body']>; hurdle?: string; later?: { goes_off: 'never' | 'as_before' } | Omit<Extract<Effect, { kind: 'trap' }>, 'kind'> }>({
     system: t.judge({ premise: w.premise, tone: w.tone, places: w.places.map((o) => o.name), death: w.rules.death }),
     user: t.judgeAsk({
       place: [`${here.name}.`, here.description, ...here.facts].join(' '), exits: exitsOf(w, here, p), locks: locks.map((o) => o.name), open: loose.map((o) => `${o.name}${o.locked === undefined ? ` (${t.door.none})` : ''}`), keys: keyed.map((o) => `${o.name} (${o.locked ? t.door.shut : t.door.open}${inSight.includes(o) ? `, ${t.door.lies}` : ''})`), beyond: far.filter((n) => !names(w, here.exits).includes(n)), present: near.filter((o) => o !== p).map((o) => `${o.name} (${sketch(w, o)})`), next: beside.map((o) => t.gm.at(`${o.name} (${[...stateOf(w, o, true), bodyText(w, o)].join(', ')})`, place(w, o.placeId)!.name)),
       dead: can.map(({ x, done, parts }) => `${x.name} (${bodyLook(w, x)}, ${t.gm.died(x.how ?? x.cause ?? '')}${done[0] === 'found' ? `, ${t.gm.unknown}` : ''}${done.length || parts.length ? `; ${t.gm.can([...done, ...parts].join(', '))}` : ''}${p && done[0] !== 'found' && !hasBlade(w, p) && stageOf(w, x) !== 'bones' ? `; ${t.gm.noBlade}` : ''})`), traps: traps.map((x) => `${x.what}${secretly(x.knows)}`),
       things: items.map(thing).join(', ') || t.nothing, fetch: fetch.map((i) => t.gm.at(thing(i), place(w, i.placeId)!.name)).join(', '), person: p ? `${p.name} (${sketch(w, p)})` : t.nobody, what: a.what, minutes: a.minutes,
     }),
-    schema: { anyOf: shapes }, maxTokens: 760 + 45 * Math.min(reach.length, 12), temperature: 0.3, signal,
+    schema: { anyOf: shapes }, maxTokens: 760 + 45 * Math.min(reach.length, 12), temperature: 0.3, signal, think: config.think,
   });
   // Whoever locks this door from outside stands outside, wherever the form puts them.
   const endsIn = end === here.name && doors?.[here.name] === 'locked_from_outside' ? ways(w, here, p).find((o) => !keyed.includes(o))?.name ?? end : end;
-  // What goes under a jacket is not hidden in the room.
-  if (!PUTS.test(a.what)) r.effects = r.effects.filter((e) => e.kind !== 'puts' || !gets[e.name]);
-  r.effects = [...Object.entries(gets).flatMap(([name, qty]): Effect[] => (qty ? [{ kind: 'takes', name, qty }] : [])), ...r.effects];
+  // The same line twice is the model stuttering, and hiding something is no trap.
+  r.effects = r.effects.filter((e, i) => r.effects.findIndex((x) => JSON.stringify(x) === JSON.stringify(e)) === i);
+  const hides = !!later && 'what' in later && later.item !== '-' && HIDES.test(a.what) && !SETS.test(a.what) && !TRAPS.test(a.what);
+  if (hides && !r.effects.some((e) => e.kind === 'puts' && e.name === later.item)) r.effects.push({ kind: 'puts', name: later.item, qty: 1, place: later.place, hidden: true });
+  const aims = near.filter((o) => o !== p && named(o.name).test(a.what)), clauses = a.what.split(/[,.;]|(?<!\p{L})(?:und|and)(?!\p{L})/iu);
+  const edible = (n: string) => [...items, ...around].some((i) => title(i) === n && MEAL.has(i.kind));
+  for (const { n, key, had, there } of counted ? ledger : []) {
+    let end = counted![key] ?? had; const of = (...kinds: Effect['kind'][]) => r.effects.reduce((sum, e) => sum + (kinds.includes(e.kind) && 'name' in e && 'qty' in e && e.name === n ? e.qty : 0), 0), drop = (...kinds: Effect['kind'][]) => { r.effects = r.effects.filter((e) => !(kinds.includes(e.kind) && 'name' in e && e.name === n)); };
+    // What goes under a jacket is not hidden in the room.
+    if (!PUTS.test(a.what) && end > had) drop('puts');
+    // "One loaf each": nobody gets more of it at once than the act speaks of.
+    const most = numberOf(a.what, n); if (most) r.effects = r.effects.map((e) => (e.kind === 'gives' || e.kind === 'puts' || e.kind === 'item_gone') && e.name === n && e.qty > most ? { ...e, qty: most } : e);
+    // Whoever takes one along does not lay it back in the same breath. And where the act says who gets what, nobody gets something else.
+    if (most && end > had && end + of('gives', 'puts', 'item_gone') > had + most) r.effects = r.effects.filter((e) => !(e.kind === 'puts' && e.name === n && there && !e.hidden && (e.place ?? here.name) === here.name));
+    r.effects = r.effects.filter((e) => { const aimed = e.kind === 'gives' && e.name === n ? clauses.filter((c) => named(e.to).test(c)) : []; return !aimed.some((c) => ledger.some((l) => l.n !== n && speaks(c, l.n))) || aimed.some((c) => speaks(c, n)); });
+    // The model likes to note down what is handed over as used up or put away as well. Where nothing is fetched, the numbers have to add up, and what is too much was the same piece.
+    const fetches = GETS.test(a.what) && there > 0, given = of('gives'), put = of('puts'), gone = of('item_gone');
+    if (!fetches && end + given + put + gone > had) {
+      if (given && put && end + given + gone === had) drop('puts');
+      else if (gone && (given || put || end + gone > had)) { const left = Math.max(0, had - end - of('gives', 'puts')); if (left || given || put) { drop('item_gone'); if (left) r.effects.push({ kind: 'item_gone', name: n, qty: Math.min(left, gone) }); } if (given && end + given === had) drop('puts'); }
+    }
+    // "All my food" is all of it, and whoever says they drink one has one less.
+    if (allOfIt(a.what) && end && of('puts') && !of('gives', 'item_gone')) { drop('puts'); end = 0; }
+    if (end && !of('item_gone') && edible(n) && speaks(a.what, n) && INGESTS.test(a.what) && INGESTS.test(r.result) && !r.effects.some((e) => e.kind === 'item_gone' && edible(e.name))) { end--; r.effects.push({ kind: 'item_gone', name: n, qty: 1 }); }
+    // Nobody fetches more than they said, or anything at all where they only part with what they have.
+    const out = of('gives', 'puts', 'item_gone'), qty = Math.max(0, Math.min(there, most ?? there, (!fetches && end <= had ? 0 : end) + out - had)), rest = had + qty - end - of('gives', 'puts', 'item_gone', 'broken');
+    if (qty) r.effects.unshift({ kind: 'takes', name: n, qty, ...(near.some((o) => o !== p && named(o.name).test(a.what) && itemsOf(w, o.id).some((i) => title(i) === n)) && { pocket: true }) });
+    // What is neither on them nor with anybody else has been eaten, if they say they eat, or lies where they put it.
+    if (rest > 0 && !of('item_gone') && INGESTS.test(a.what) && edible(n)) r.effects.push({ kind: 'item_gone', name: n, qty: rest });
+    else if (rest > 0 && GIVES.test(a.what) && speaks(a.what, n) && aims.length === 1 && !of('gives', 'puts', 'item_gone', 'broken')) r.effects.push({ kind: 'gives', name: n, qty: rest, to: aims[0]!.name });
+    else if (rest > 0 && PUTS.test(a.what) && !of('gives', 'puts', 'item_gone', 'broken')) { const like = r.effects.find((e) => e.kind === 'puts'); r.effects.push({ kind: 'puts', name: n, qty: rest, hidden: false, ...(like?.kind === 'puts' && { place: like.place, hidden: like.hidden }) }); }
+  }
   for (const name of pocketed) {
     const there = around.map(title).find((n) => alike(n, name)); if (!/\p{L}{3}/u.test(name) || (p && itemsOf(w, p.id).some((i) => alike(itemName(w, i, p), name))) || r.effects.some((e) => 'name' in e && (e.kind === 'item_new' || e.kind === 'food_new' || e.kind === 'takes') && alike(e.name, name))) continue;
     r.effects.push(there ? { kind: 'takes', name: there, qty: 1 } : { kind: 'item_new', name, qty: 1, type: 'tool', found: true });
@@ -503,7 +559,7 @@ export async function judge(w: World, a: Act, signal?: AbortSignal): Promise<Ver
   const room = rooms.find((o) => o.name === shuts_in), kept = room ? present(w, room.id).filter((o) => o !== p).map((o): Fate => { const f = r.people?.find((x) => x.who === o.name); return f && f.state !== 'same' ? f : { who: o.name, body: 'unharmed', saw_who: !r.secret, ...f, state: 'locked_in' }; }) : [];
   if (kept.length) r.people = [...(r.people ?? []).filter((f) => !kept.some((k) => k.who === f.who)), ...kept];
   // A bolted door is no trap, and neither is somebody who lies in wait. The model likes to make one of both, with a charge nobody has touched.
-  const set = later && 'what' in later && !r.effects.some((e) => e.kind === 'poison') ? { ...later, item: speaks(`${a.what} ${r.result} ${later.what}`, later.item) ? later.item : '-' } : undefined;
+  const set = later && 'what' in later && !hides && !r.effects.some((e) => e.kind === 'poison') ? { ...later, item: speaks(`${a.what} ${r.result} ${later.what}`, later.item) ? later.item : '-' } : undefined;
   const lurks = LURKS.test(a.what) && !SETS.test(a.what) && !PUTS.test(a.what.replace(MYSELF, ''));
   const waits = set && !lurks && (speaks(a.what, set.item) || (!room && !living(w).some((o) => named(o.name).test(set.what)))) ? set : undefined;
   // Whoever smashes the lock of an open door has smashed it all the same.
@@ -749,6 +805,8 @@ export type InventStage = 'world' | 'people' | 'things';
 /** Ideas in which a lock may play a part. Only then is it asked for, so not every cellar ends up locked. */
 const LOCKS = /schlüssel|schloss|abgeschlossen|verschlossen|verriegelt|(?:ab|zu|ver)gesperrt|versperrt|lock|(?<!\p{L})keys?(?!\p{L})/iu;
 const noStop = (s: string) => s.replace(/\.$/, '');
+/** "Dr. Anna Berger" is called Anna. */
+const firstName = (s: string) => { const words = s.trim().split(/\s+/), i = words.findIndex((x) => !/^(?:dr|prof|doktor|doctor|professor|herr|frau|mr|mrs|ms)\.?$/i.test(x)); return words[Math.max(i, 0)]!; };
 
 export async function invent(idea: string, count: number, language: Language, onStage: (s: InventStage) => void, signal?: AbortSignal): Promise<Draft> {
   const t = texts(language), system = t.invent;
@@ -756,10 +814,12 @@ export async function invent(idea: string, count: number, language: Language, on
   // First the plan, then every place on its own, knowing its neighbours. In one go the model tends to stop after the first room.
   const about = { title: text(50, 3), premise: prose(900, 60), tone: prose(90, 5), startHour: int(6, 20), supplies: { type: 'boolean' }, setting: { enum: SETTINGS } }, title = { type: 'string', pattern: '^[A-ZÄÖÜ][A-Za-zÄÖÜäöüßé]{1,17}( [A-Za-zÄÖÜäöüßé]{2,14}| [0-9]{1,3})?$' };
   const callers = list(obj({ name: text(16, 2), gender: { enum: ['man', 'woman'] } }), 12);
-  const draw = () => ask<{ title: string; premise: string; tone: string; startHour: number; supplies: boolean; setting: Setting; places: string[]; named?: { name: string; gender: Gender }[] }>({
-    system, user: t.inventWorld(idea, count), schema: { anyOf: [obj({ ...about, oneRoom: { const: true }, places: list(title, 1, 1), named: callers }), obj({ ...about, oneRoom: { const: false }, places: list(title, 8, 4), named: callers })] }, maxTokens: 1000, temperature: 0.6, signal,
+  const draw = () => ask<{ title: string; premise: string; tone: string; startHour: number; supplies: boolean; setting: Setting; places: string[] }>({
+    system, user: t.inventWorld(idea, count), schema: { anyOf: [obj({ ...about, oneRoom: { const: true }, places: list(title, 1, 1) }), obj({ ...about, oneRoom: { const: false }, places: list(title, 8, 4) })] }, maxTokens: 1000, temperature: 0.6, signal,
   });
-  let plan = await draw();
+  // Who has a name is a question of its own, next to the plan: at the end of it the model forgets them now and then. Asked twice, one of the two has them.
+  const callsOf = () => ask<{ named?: { name: string; gender: Gender }[] }>({ system, user: t.inventNames(idea), schema: obj({ named: callers }), maxTokens: 400, temperature: 0.2, signal });
+  let [plan, ...calls] = await Promise.all([draw(), callsOf(), callsOf()]);
   // Now and then the model slips into English in the middle of a German sentence.
   if (language === 'de' && (plan.premise.match(/\b(the|and|of|with|to|only|by)\b/gi)?.length ?? 0) > 1) plan = await draw();
   if (plan.setting === 'rock' && buried(idea)) plan.setting = 'cellar';
@@ -778,15 +838,15 @@ export async function invent(idea: string, count: number, language: Language, on
 
   onStage('people');
   // Only names that really stand in the idea, each of them once.
-  const known = (plan.named ?? []).map((n) => ({ ...n, name: n.name.trim().split(' ')[0]! })).filter((n, i, l) => named(n.name).test(idea) && l.findIndex((x) => x.name === n.name) === i);
-  const people: Draft['people'] = [], cast = withNames(slots(idea, count), known);
+  const known = calls.flatMap((c) => c.named ?? []).map((n) => ({ ...n, name: firstName(n.name) })).filter((n, i, l) => named(n.name).test(idea) && l.findIndex((x) => x.name === n.name) === i);
+  const people: Draft['people'] = [], cast = withAges(withNames(slots(idea, count), known), idea);
   // The gender comes before the name, so the name follows it.
-  const Person = ({ gender: g, name }: (typeof cast)[number]) => obj({ gender: g ? { const: g } : { enum: ['man', 'woman'] }, name: name ? { const: name } : text(16, 2), age: int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), limits: text(360, 30), secret: text(300, 10), place: somewhere });
+  const Person = ({ gender: g, name, age }: (typeof cast)[number]) => obj({ gender: g ? { const: g } : { enum: ['man', 'woman'] }, name: name ? { const: name } : text(16, 2), age: age ? { const: age } : int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), limits: text(360, 30), secret: text(300, 10), place: somewhere });
   while (people.length < count) {
     const who = cast.slice(people.length, people.length + 4);
     const r = await ask<{ people: Record<string, Draft['people'][number] & { gender: Gender }> }>({ system, user: t.inventPeople(head, people, who), schema: obj({ people: obj(Object.fromEntries(who.map((g, i) => [`person${i + 1}`, Person(g)]))) }), maxTokens: 600 * who.length, temperature: 0.65, signal });
     for (const { gender: _, ...p } of Object.values(r.people)) if (people.length < count) {
-      const first = p.name.trim().split(' ')[0]!;
+      const first = firstName(p.name);
       people.push({ ...p, role: noStop(p.role), name: people.some((x) => x.name === first) ? `${first} ${'BCDEFGH'[people.length % 7]}` : first });
     }
   }

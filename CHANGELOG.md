@@ -2,6 +2,31 @@
 
 All notable changes to this project are listed here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.5.0] - 2027-01-01
+
+### Added
+
+- The game master can think for a moment before it decides what comes of an act. `LLM_THINK` sets how many tokens it may use, and 0, the default, is off. It needs longer then, and models that make many mistakes make fewer.
+- Models without a switch for thinking, such as Mistral 5 Nano, answer at once as well.
+- An age in the idea holds, just like a name. "Karl, 52" is 52, and "a 70-year-old doctor" is there even if nobody has a name. Nobody is under 18.
+
+### Changed
+
+- The game master says how many pieces of a thing somebody has on them at the very end, once the text is written. Where they came from and what is left there follows from that.
+- What somebody makes for another person is theirs, and what they make for everybody stands in the room.
+
+### Fixed
+
+- Every piece of a thing is counted once. Whoever eats one sausage and gives away the other has none left, whoever pockets three of six bottles and hides the others has done both, and what was handed over does not come back out of the other pocket.
+- Nobody fetches more than they said. "One loaf each" is one each, and whoever only hands out what they have takes nothing from next door.
+- Whoever fetches bread from the kitchen takes it there and not out of the pocket of somebody who stands beside them.
+- "I lay all my food on the table" moves all of it, also what the text leaves out.
+- A meal may be named after what went into it, and "Bücher" are the same thing as "Buch".
+- Whoever hides a rope under the carpet has not set a trap.
+- Names in the idea are not overlooked any more, and "Dr. Anna Berger" is called Anna and not "Dr.".
+
 ## [0.4.0] - 2027-01-01
 
 ### Added

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
-import { castOf, slots, withNames } from '../src/cast.ts';
+import { ageOf, castOf, slots, withAges, withNames } from '../src/cast.ts';
 import { build, DraftSchema } from '../src/build.ts';
 
 const IDEA = 'Fünf Männer und eine junge Frau sitzen in einem unterirdischen Keller fest. Die einzige Tür ist fest verschlossen. Die fünf Männer haben alle schon einmal schwer gelogen. Es gibt nur einen großen Hauptraum, einen Lagerraum, einen engen Gang und einen kleinen Abstellraum. In dem Lagerraum liegt eine Axt unter einem alten Sack. Das weiß nur einer der Männer. Es ist acht Uhr morgens. Alle sitzen im Hauptraum.';
@@ -14,10 +14,11 @@ const room = (size: number) => ({ description: 'Ein kahler Raum aus Beton ohne F
 let born = 0, shut: string[] = [], key: Json = {}, tools: Json[] = [], callers: Json[] = [];
 const answer = (schema: Json): unknown => {
   const p = schema.properties as Json | undefined;
-  if (schema.anyOf) return { title: 'Keller', premise: 'Alle sitzen in einem Keller fest und die Tür ist verschlossen.', tone: 'eng und kalt', startHour: 8, supplies: false, setting: 'rock', oneRoom: false, places: ['Hauptraum', 'Lagerraum', 'Gang', 'Abstellraum'], named: callers };
+  if (schema.anyOf) return { title: 'Keller', premise: 'Alle sitzen in einem Keller fest und die Tür ist verschlossen.', tone: 'eng und kalt', startHour: 8, supplies: false, setting: 'rock', oneRoom: false, places: ['Hauptraum', 'Lagerraum', 'Gang', 'Abstellraum'] };
+  if (p?.named) return { named: callers };
   const lock = (n: string) => (p?.places.properties[n].properties.locked ? { locked: shut.includes(n) } : {});
   if (p?.paths) return { places: { Hauptraum: { ...room(3), ...lock('Hauptraum') }, Lagerraum: { ...room(2), ...lock('Lagerraum') }, Gang: { ...room(1), ...lock('Gang') }, Abstellraum: { ...room(1), ...lock('Abstellraum') } }, paths: ['Hauptraum | Gang', 'Lagerraum | Gang', 'Gang | Abstellraum'] };
-  if (p?.people) return { people: Object.fromEntries(Object.entries(p.people.properties as Json).map(([k, s]) => [k, { gender: s.properties.gender.const ?? s.properties.gender.enum[0], name: s.properties.name.const ?? `N${'abcdefghijklmnopqrstuvwxyz'[born++]}`, age: 30, role: 'Koch', character: 'x', voice: 'x', goal: 'x', secret: 'x', place: 'Hauptraum' }])) };
+  if (p?.people) return { people: Object.fromEntries(Object.entries(p.people.properties as Json).map(([k, s]) => [k, { gender: s.properties.gender.const ?? s.properties.gender.enum[0], name: s.properties.name.const ?? `N${'abcdefghijklmnopqrstuvwxyz'[born++]}`, age: s.properties.age.const ?? 30, role: 'Koch', character: 'x', voice: 'x', goal: 'x', secret: 'x', place: 'Hauptraum' }])) };
   return { ...(p?.keys && { keys: key }), food: [], drink: [], medicine: [], weapon: [{ name: 'Axt', qty: 1, place: 'Lagerraum', hidden: true }], tool: tools, other: [], relations: [] };
 };
 const model = createServer((req, res) => {
@@ -57,8 +58,24 @@ test('whoever the idea names is there, under that name', async () => {
   callers = [{ name: 'Karl', gender: 'man' }, { name: 'Berta', gender: 'woman' }, { name: 'Marta', gender: 'woman' }, { name: 'Marta', gender: 'woman' }]; asked.length = 0;
   const d = await invent('Karl und Marta sind auf einem Hof allein. Zimmer 7 ist ihr Versteck.', 3, 'de', () => {}); callers = [];
   assert.deepEqual(d.people.slice(0, 2).map((p) => p.name), ['Karl', 'Marta']); assert.equal(d.people.length, 3); assert.ok(!d.people.some((p) => p.name === 'Berta'));
-  const place = new RegExp(asked[0]!.schema.anyOf[1].properties.places.items.pattern); assert.ok(place.test('Zimmer 7') && place.test('Alte Mühle') && !place.test('7'));
+  const place = new RegExp(asked.find((a) => a.schema.anyOf)!.schema.anyOf[1].properties.places.items.pattern); assert.ok(place.test('Zimmer 7') && place.test('Alte Mühle') && !place.test('7'));
   asked.length = 0;
+});
+
+test('whoever has an age in the idea has it in the world', async () => {
+  const all = ['Karl', 'Ingrid', 'Anna'], age = (idea: string, name = 'Karl') => ageOf(idea, name, all);
+  for (const idea of ['Karl, 52, und Ingrid, 47.', 'Karl (52) kocht.', 'Karl Meier (52) kocht.', 'Karl ist 52 Jahre alt.', 'Karl ist Koch und 52 Jahre alt.', 'Karl ist zweiundfünfzig.', 'Karl, Koch, 52', 'Der 52-jährige Karl trifft Ingrid.', 'Ein 52-jähriger Koch namens Karl.', 'Karl, ein ruhiger 52-jähriger Koch, lebt hier.', 'Karl und Ingrid, beide 52, streiten.', 'Karl\nAlter: 52', 'Karl is 52 years old.', 'Karl, aged 52, waits.', 'A 52-year-old cook named Karl.', 'Karl is fifty-two.']) assert.equal(age(idea), 52, idea);
+  assert.equal(age('Karl, 52, und Ingrid, 47.', 'Ingrid'), 47); assert.equal(age('Karl ist 52, Ingrid 48.', 'Ingrid'), 48);
+  // Other numbers are no ages, and an age that belongs to somebody else is not theirs.
+  for (const idea of ['Karl, 20 Messer und 30 Dosen liegen da.', 'Karl ist 20 Jahre älter als Ingrid.', 'Karl ist 30 Kilometer gelaufen.', 'Karl, seit 30 Jahren Koch.', 'Karl saß 20 Jahre im Gefängnis.', 'Karl, 20.30 Uhr', 'Karl (Zimmer 52)', 'Die 40-jährige Anna und Karl.', 'Karl, Ingrid, 50', 'Der 52-jährige Koch hasst Karl.']) assert.equal(age(idea), null, idea);
+  assert.equal(age('Karl, 16, und Ingrid, 47.'), null, 'nobody is under 18'); assert.equal(age('Karl, 130.'), null);
+  const seats = (idea: string, n: number) => withAges(withNames(slots(idea, n), []), idea).map((s) => [s.gender, s.age]);
+  assert.deepEqual(seats('Ein 70-jähriger Arzt und eine 30-jährige Pilotin stranden.', 3), [['man', 70], ['woman', 30], [null, undefined]]);
+  assert.deepEqual(seats('Zwei 30-jährige Frauen und ein 60-jähriger Mann.', 3), [['woman', 30], ['woman', 30], ['man', 60]]); assert.deepEqual(seats('Ein 18-jähriger Whisky im Keller.', 1), [[null, undefined]]);
+  callers = [{ name: 'Karl', gender: 'man' }, { name: 'Dr. Marta Berg', gender: 'woman' }]; asked.length = 0;
+  const d = await invent('Karl, 52, und Marta, 16, sind mit einem 70-jährigen Arzt auf einem Hof.', 4, 'de', () => {}); callers = [];
+  assert.deepEqual(d.people.map((p) => p.age), [52, 30, 70, 30]); const people = asked.find((a) => a.schema.properties?.people)!, each = people.schema.properties.people.properties as Json;
+  assert.deepEqual([each.person2.properties.age.minimum, each.person4.properties.age.minimum], [18, 18]); assert.ok(people.user.includes('laut IDEE 52 Jahre alt') && !people.user.includes('laut IDEE 16')); asked.length = 0;
 });
 
 test('a new world has the people and the surroundings of its idea', async () => {

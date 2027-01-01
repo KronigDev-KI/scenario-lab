@@ -81,6 +81,15 @@ test('worlds that share a model leave it alone once somebody has stopped it, unt
   await assert.rejects(from(2, Date.now()), (e: Error) => !(e instanceof ModelGone), 'somebody wants it now, so it is asked');
 });
 
+test('nobody thinks before answering unless asked to, whatever the model', async () => {
+  const model = await fakeModel(), put = (think?: number) => askFor(1, model.url, () => ask({ system: 's', user: 'u', schema: {}, maxTokens: 100, ...(think && { think }) }));
+  await put(); await put(400); const [off, on] = model.asked as any[];
+  // Mistral knows no switch in its template, so the budget says it as well.
+  assert.deepEqual([off.max_tokens, off.reasoning_budget_tokens, off.chat_template_kwargs.enable_thinking], [100, 0, false]);
+  assert.deepEqual([on.max_tokens, on.reasoning_budget_tokens, on.chat_template_kwargs.enable_thinking], [500, 400, true], 'what it thinks does not count as its answer');
+  model.close();
+});
+
 test('a German text spelt without umlauts gets them back, and nothing else changes', () => {
   assert.equal(umlauts('Er hat den Schluessel fuer Zimmer 7 aus dem Brett genommen, und die Gaeste hoeren es spaeter.'), 'Er hat den Schlüssel für Zimmer 7 aus dem Brett genommen, und die Gäste hören es später.');
   assert.equal(umlauts('Er war zuerst beim Bauer, fuer eine neue Mauer, mit aktuell teurem Feuerholz aus der Quelle.'), 'Er war zuerst beim Bauer, für eine neue Mauer, mit aktuell teurem Feuerholz aus der Quelle.');

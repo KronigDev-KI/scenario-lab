@@ -8,7 +8,7 @@ import { exportWorld } from '../src/export.ts';
 import { intervene } from '../src/god.ts';
 import { LANGUAGES } from '../src/i18n/index.ts';
 import { askFor, decent } from '../src/llm.ts';
-import { effects, minutesIn, type Act, agree, enact, type Fate, judge, situation, type Verdict } from '../src/mind.ts';
+import { effects, minutesIn, numberOf, type Act, agree, enact, type Fate, judge, situation, type Verdict } from '../src/mind.ts';
 import { type Brain, Sim } from '../src/sim.ts';
 import { advance, hurt, type Person, type World } from '../src/world.ts';
 import { draft, moment, verdict } from './fixture.ts';
@@ -258,11 +258,54 @@ test('a charge that is still waiting does not go off in a sentence about somethi
 test('an act only gets to choose among the things it names', async () => {
   const asked: any[] = [], model = await fakeModel({ answer: (a) => { asked.push(a.response_format.json_schema.schema); return { hurdle: 'nichts', force: 'none', outcome: 'easy_works', secret: false, people: [], effects: [], weight: 0, dead_now: [], endsIn: 'Raum', result: 'x' }; } });
   const { w, people: [mara] } = world(), lie = (name: string, kind: 'food' | 'tool' | 'other') => w.items.push({ id: name, name, kind, qty: 2, placeId: mara.placeId, ownerId: null, hiddenBy: null }); w.items = []; lie('Kerze', 'other'); lie('Brot', 'food'); lie('Seil', 'tool');
-  const offers = async (what: string) => { await askFor(1, model.url, () => judge(w, act(mara, what))); const { gets, effects: e } = asked.at(-1).anyOf[0].properties, puts = e.items.anyOf.find((k: any) => k.properties.kind.const === 'puts'); return [Object.keys(gets?.properties ?? {}), puts.properties.name.enum]; };
+  const offers = async (what: string) => { await askFor(1, model.url, () => judge(w, act(mara, what))); const { has_after, effects: e } = asked.at(-1).anyOf[0].properties, puts = e.items.anyOf.find((k: any) => k.properties.kind.const === 'puts'); return [Object.keys(has_after?.properties ?? {}).map((k) => k.replace(' (vorher 0)', '')), puts.properties.name.enum]; };
   assert.deepEqual(await offers('Ich verstecke das Seil'), [['Seil'], ['Seil']]); assert.deepEqual(await offers('Ich suche ein Werkzeug'), [['Kerze', 'Seil'], ['Kerze', 'Brot', 'Seil']]); assert.deepEqual(await offers('Ich packe alles ein, was hier liegt'), [['Kerze', 'Brot', 'Seil'], ['Kerze', 'Brot', 'Seil']]); assert.deepEqual((await offers('Ich nehme mir was gegen den Hunger'))[0], ['Kerze', 'Brot', 'Seil']); assert.deepEqual((await offers('Ich fessele Tom im Schlaf'))[0], [], 'whoever ties somebody up does not rob them as well');
   // A key only slips out of a pocket where something goes wrong, or where the act is about the key.
   w.items.push({ id: 'k', name: 'Schlüssel (Raum)', kind: 'other', qty: 1, placeId: null, ownerId: mara.id, hiddenBy: null, opens: w.places[0]!.id }); const lost = async (what: string) => { await askFor(1, model.url, () => judge(w, act(mara, what))); return (asked.at(-1).anyOf as any[]).map((x) => JSON.stringify(x.properties.effects.items.anyOf.find((k: any) => k.properties.kind.const === 'item_gone') ?? '').includes('Schlüssel (Raum)') || x.properties.outcome.enum.every((o: string) => o.endsWith('fails'))); };
   assert.ok((await lost('Ich suche ein Werkzeug')).some((x) => !x)); assert.ok((await lost('Ich werfe den Schlüssel in den Brunnen')).every((x) => x));
+  model.close();
+});
+
+test('every piece of a thing is counted once, whatever the form repeats', async () => {
+  let answer: object = {}; const model = await fakeModel({ answer: () => ({ hurdle: 'nichts', force: 'none', outcome: 'easy_works', secret: false, people: [], effects: [], weight: 0, dead_now: [], endsIn: 'Raum', pocketed: [], ...answer }) });
+  /** What lies here, what Mara and Tom have, and what Mara has hidden after the act. */
+  const after = async (what: string, name: string, lies: number, had: number, o: object, kind: 'food' | 'drink' | 'other' = 'drink', also?: string) => {
+    const { w, people: [mara, tom] } = world(), a = act(mara, what), pile = (qty: number, x: object) => { if (qty) w.items.push({ id: `${name}${w.items.length}`, name, kind, qty, placeId: null, ownerId: null, hiddenBy: null, ...x }); };
+    w.items = []; pile(lies, { placeId: mara.placeId }); pile(had, { ownerId: mara.id }); if (also) pile(1, { ownerId: mara.id, name: also }); answer = o; enact(w, a, await askFor(1, model.url, () => judge(w, a)));
+    const sum = (f: (i: World['items'][number]) => boolean) => w.items.filter((i) => i.name === name && f(i)).reduce((n, i) => n + i.qty, 0);
+    return [sum((i) => i.placeId === mara.placeId && !i.hiddenBy), sum((i) => i.ownerId === mara.id), sum((i) => i.ownerId === tom.id), sum((i) => !!i.hiddenBy)];
+  };
+  const gives = (name: string, qty = 1) => ({ kind: 'gives', name, qty, to: 'Tom' }), puts = (name: string, qty: number, hidden = false) => ({ kind: 'puts', name, qty, place: 'Raum', hidden }), gone = (name: string, qty = 1) => ({ kind: 'item_gone', name, qty });
+  assert.deepEqual(await after('Ich esse eine Wurst und gebe Tom die andere', 'Wurst', 0, 2, { has_after: { 'Wurst (vorher 2)': 0 }, effects: [gone('Wurst'), gives('Wurst')], result: 'Mara isst eine Wurst und reicht Tom die andere.' }, 'food'), [0, 0, 1, 0], 'one eaten, one given');
+  assert.deepEqual(await after('Ich gebe Tom ein Brot', 'Brot', 4, 2, { has_after: { 'Brot (vorher 2)': 1 }, effects: [gives('Brot'), gone('Brot')], result: 'Mara reicht Tom ein Brot.' }, 'food'), [4, 1, 1, 0], 'handed over is not used up as well');
+  assert.deepEqual(await after('Ich gebe Tom die Lampe', 'Lampe', 0, 1, { has_after: { 'Lampe (vorher 1)': 0 }, effects: [gives('Lampe'), puts('Lampe', 1)], result: 'Mara reicht Tom die Lampe.' }, 'other'), [0, 0, 1, 0], 'and does not come back out of the other pocket');
+  assert.deepEqual(await after('Ich verstecke drei der sechs Flaschen und stecke die anderen drei ein', 'Flasche', 6, 0, { has_after: { 'Flasche (vorher 0)': 3 }, effects: [puts('Flasche', 3, true)], result: 'Mara versteckt drei Flaschen und steckt drei ein.' }), [0, 3, 0, 3], 'kept and hidden are different pieces');
+  assert.deepEqual(await after('Ich nehme zwei Decken, gebe eine davon Tom und behalte die andere', 'Decke', 4, 0, { has_after: { 'Decke (vorher 0)': 1 }, effects: [gives('Decke')], result: 'Mara nimmt zwei Decken und gibt Tom eine.' }, 'other'), [2, 1, 1, 0]);
+  assert.deepEqual(await after('Ich hole zwei Bier, gebe eines Tom und trinke meines aus', 'Bier', 8, 0, { has_after: { 'Bier (vorher 0)': 0 }, effects: [gone('Bier', 2), gives('Bier')], result: 'Mara nimmt zwei Bier, gibt eines Tom und trinkt ihres.' }), [6, 0, 1, 0], 'nobody fetches more than they said');
+  assert.deepEqual(await after('Ich nehme mir noch ein Brot', 'Brot', 2, 1, { has_after: { 'Brot (vorher 1)': 2 }, result: 'Mara nimmt ein Brot.' }, 'food'), [1, 2, 0, 0], 'whoever has one can take another');
+  assert.deepEqual(await after('Ich lege mein ganzes Essen auf den Tisch', 'Marmelade', 0, 2, { has_after: { 'Marmelade (vorher 2)': 0 }, result: 'Mara legt alles auf den Tisch.' }, 'food'), [2, 0, 0, 0], 'what is with nobody any more lies there');
+  assert.deepEqual(await after('Ich gebe Tom ein Brot', 'Brot', 0, 2, { has_after: { 'Brot (vorher 2)': 0 }, effects: [gives('Brot')], result: 'Mara reicht Tom ein Brot.' }, 'food'), [0, 1, 1, 0], 'a wrong count alone makes nothing disappear');
+  assert.deepEqual(await after('Ich gebe Tom und Lea je ein Brot und behalte den Rest meines Essens', 'Brot', 2, 2, { has_after: { 'Brot (vorher 2)': 1 }, effects: [gives('Brot'), { ...gives('Brot'), to: 'Lea' }], result: 'Mara reicht Tom und Lea je ein Brot.' }, 'food'), [2, 0, 1, 0], 'whoever only hands out fetches nothing');
+  assert.deepEqual(await after('Ich trinke einen Kaffee und gebe Tom meinen zweiten', 'Kaffee', 0, 2, { has_after: { 'Kaffee (vorher 2)': 0 }, effects: [gives('Kaffee')], result: 'Mara trinkt einen Kaffee und reicht Tom den zweiten.' }), [0, 0, 1, 0], 'what was drunk is gone, also where the form forgets it');
+  assert.deepEqual(await after('Ich trinke zwei Bier und stecke ein drittes ein', 'Bier', 8, 0, { has_after: { 'Bier (vorher 0)': 1 }, effects: [gone('Bier', 2)], result: 'Mara trinkt zwei Bier und steckt ein drittes ein.' }), [5, 1, 0, 0]);
+  assert.deepEqual(await after('Ich lege zwei Bücher auf den Boden', 'Buch', 0, 3, { has_after: { 'Buch (vorher 3)': 1 }, effects: [puts('Buch', 2)], result: 'Mara legt zwei Bücher hin.' }, 'other'), [2, 1, 0, 0], 'a plural with an umlaut is the same thing');
+  assert.deepEqual(await after('Ich gebe Tom und Lea je ein Brot', 'Brot', 2, 2, { has_after: { 'Brot (vorher 2)': 0 }, effects: [gives('Brot', 2)], result: 'Mara reicht Tom und Lea je ein Brot.' }, 'food'), [2, 1, 1, 0], 'one each is one each');
+  assert.deepEqual(await after('Ich nehme eines der Feuerzeuge mit', 'Feuerzeug', 2, 0, { has_after: { 'Feuerzeug (vorher 0)': 1 }, effects: [puts('Feuerzeug', 1)], result: 'Mara legt Brot hin und nimmt ein Feuerzeug mit.' }, 'other'), [1, 1, 0, 0], 'taken along is not laid back');
+  assert.deepEqual(await after('Ich gebe Tom die Tabletten und hole mir zwei Kerzen', 'Kerze', 5, 0, { has_after: { 'Kerze (vorher 0)': 2, 'Tabletten (vorher 1)': 0 }, effects: [gives('Tabletten'), gives('Kerze', 2)], result: 'Mara gibt Tom die Tabletten. Dann holt sie zwei Kerzen.' }, 'other', 'Tabletten'), [3, 2, 0, 0], 'who gets what is as the act says');
+  assert.deepEqual(await after('Ich trinke eine Flasche leer und nehme eine zweite mit', 'Flasche', 6, 0, { has_after: { 'Flasche (vorher 0)': 1 }, effects: [gone('Flasche')], result: 'Mara trinkt eine Flasche leer und nimmt eine zweite mit.' }), [4, 1, 0, 0]);
+  assert.deepEqual(await after('Ich gebe Tom einen Käse', 'Käse', 0, 2, { has_after: { 'Käse (vorher 2)': 1 }, effects: Array(5).fill(gives('Käse')), result: 'Mara reicht Tom einen Käse.' }, 'food'), [0, 1, 1, 0], 'the same line five times is one');
+  assert.deepEqual(await after('Ich gebe Tom den Eispickel und die Lampe', 'Lampe', 0, 1, { has_after: { 'Lampe (vorher 1)': 0, 'Eispickel (vorher 1)': 0 }, effects: [gives('Eispickel')], result: 'Mara gibt Tom den Eispickel und die Lampe.' }, 'other', 'Eispickel'), [0, 0, 1, 0], 'what the form leaves out goes where the act says');
+  assert.deepEqual(await after('Ich hole zwei Bier, gebe eines Tom und trinke meines aus', 'Bier', 8, 0, { has_after: { 'Bier (vorher 0)': 1 }, effects: [gives('Bier')], result: 'Mara holt zwei Bier, reicht eines Tom und trinkt ihres.' }), [6, 0, 1, 0], 'a beer that was drunk is not in the pocket');
+  assert.deepEqual(await after('Ich hole mir ein Brot, damit ich später etwas zu essen habe', 'Brot', 3, 0, { has_after: { 'Brot (vorher 0)': 1 }, result: 'Mara steckt ein Brot ein.' }, 'food'), [2, 1, 0, 0], 'and what is for later is still there');
+  assert.deepEqual(await after('Ich lege mein ganzes Essen auf den Tisch', 'Wurst', 0, 2, { has_after: { 'Wurst (vorher 2)': 1 }, effects: [puts('Wurst', 1)], result: 'Mara legt die Wurst auf den Tisch.' }, 'food'), [2, 0, 0, 0], 'all is all');
+  // A meal may be called after what went into it, as long as that is really gone.
+  const { w, people: [mara] } = world(), cook = act(mara, 'Ich koche Nudeln mit Käse'); w.items = ['Nudeln', 'Käse'].map((name) => ({ id: name, name, kind: 'food' as const, qty: 2, placeId: null, ownerId: mara.id, hiddenBy: null }));
+  const meal = { kind: 'food_new', name: 'Käse-Nudeln', qty: 9, type: 'food' } as const, left = () => Object.fromEntries(w.items.map((i) => [i.name, i.qty])); enact(w, cook, verdict({ effects: [meal], result: 'Mara kocht Nudeln mit Käse.' })); assert.deepEqual(left(), { Nudeln: 2, Käse: 2 });
+  enact(w, cook, verdict({ effects: [meal, { kind: 'item_gone', name: 'Nudeln', qty: 1 }, { kind: 'item_gone', name: 'Käse', qty: 1 }], result: 'Mara kocht Nudeln mit Käse.' })); assert.deepEqual(left(), { Nudeln: 1, Käse: 1, 'Käse-Nudeln': 2 });
+  // What is made for somebody is theirs.
+  const soup = { kind: 'food_new', name: 'Eintopf', qty: 1, type: 'food' } as const; enact(w, cook, verdict({ effects: [{ ...soup, at: 'Tom' }, { ...soup, name: 'Tee', type: 'drink', at: 'Raum' }, { ...soup, name: 'Brei' }], result: 'Mara kocht.' }));
+  assert.deepEqual(['Eintopf', 'Tee', 'Brei'].map((n) => { const i = w.items.find((x) => x.name === n)!; return i.ownerId ? w.people.find((o) => o.id === i.ownerId)!.name : w.places.find((o) => o.id === i.placeId)!.name; }), ['Tom', 'Raum', 'Mara']);
+  assert.deepEqual([numberOf('Ich verstecke drei der sechs Flaschen', 'Flasche'), numberOf('I take two bottles', 'bottle'), numberOf('Ich nehme ein paar Flaschen', 'Flasche'), numberOf('Ich nehme die Flaschen', 'Flasche')], [6, 2, undefined, undefined]);
   model.close();
 });
 

@@ -28,7 +28,7 @@ const SPELT = /(?<!\p{L})(?:da|hin|vor|wo|ge)?(?:fuer|ueber|spaet|frueh|zurueck|
 export const umlauts = (s: string) => (s.length > 40 && SPELT.test(s) ? s.replace(/(?<![aeoqAEOQ])(?:[aou]e|[AOU]e)(?!l{2}|i|u|rst|\p{L}?(?!\p{L}))|(?<![aeoqAEOQ])(?:[ao]e|ue(?=r|n|l|h))(?=\p{L}(?!\p{L}))/gu, (x) => TWINS[x]!) : s);
 const tidyAll = (v: unknown): unknown => (typeof v === 'string' ? tidy(umlauts(decent(v))) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v);
 export type Schema = Record<string, unknown>;
-export type Ask = { system: string; user: string | string[]; schema: Schema; maxTokens?: number; temperature?: number; signal?: AbortSignal; /** Whose thinking this is. The same person of the same world keeps the same place in the cache of the server. */ seat?: string };
+export type Ask = { system: string; user: string | string[]; schema: Schema; maxTokens?: number; /** How many tokens it may think before it answers. */ think?: number; temperature?: number; signal?: AbortSignal; /** Whose thinking this is. The same person of the same world keeps the same place in the cache of the server. */ seat?: string };
 
 export class LlmError extends AppError {
   readonly retry: boolean;
@@ -43,8 +43,12 @@ const asking = new AsyncLocalStorage<{ world: number; url: string | null; since:
 export const askFor = <T>(world: number, url: string | null, work: () => Promise<T>, since = Date.now()) => asking.run({ world, url, since }, work);
 
 export class ModelGone extends LlmError { constructor() { super('model_gone', false, true); } }
-/** Each family has its own switch for answering without thinking first, and rejects the others. */
-const noThinking = (name: string | null) => (/^hy\d/i.test(name ?? '') ? { reasoning_effort: 'no_think' } : { enable_thinking: false });
+/** Each family has its own switch for answering without thinking first, and rejects the others. Mistral has none: only an empty budget stops it. */
+const thinking = (name: string | null, tokens: number) => {
+  const hy = /^hy\d/i.test(name ?? '');
+  return tokens ? { chat_template_kwargs: { ...(!hy && { enable_thinking: true }), reasoning_effort: 'low' }, reasoning_budget_tokens: tokens }
+    : { chat_template_kwargs: hy ? { reasoning_effort: 'no_think' } : { enable_thinking: false }, reasoning_budget_tokens: 0 };
+};
 /** Somebody who has not thought for this long gives up their place in the cache if another person needs it. */
 const AWAY = 10 * 60_000;
 
@@ -164,8 +168,8 @@ export class Server {
         try {
           const res = await this.request('/v1/chat/completions', {
             messages: [{ role: 'system', content: a.system }, ...[a.user].flat().map((content) => ({ role: 'user', content }))],
-            max_tokens: a.maxTokens ?? 500, temperature: (a.temperature ?? 0.65) - attempt * 0.1, top_p: 0.95, min_p: 0.1, cache_prompt: true,
-            chat_template_kwargs: noThinking(await this.modelName(undefined, a.signal)), ...this.place(a.seat && `${world}/${a.seat}`),
+            max_tokens: (a.maxTokens ?? 500) + (a.think ?? 0), temperature: (a.temperature ?? 0.65) - attempt * 0.1, top_p: 0.95, min_p: 0.1, cache_prompt: true,
+            ...thinking(await this.modelName(undefined, a.signal), a.think ?? 0), ...this.place(a.seat && `${world}/${a.seat}`),
             response_format: { type: 'json_schema', json_schema: { name: 'answer', strict: true, schema: a.schema } },
           }, a.signal);
           if (res.status >= 300) throw new LlmError('model_status', res.status >= 500 || res.status === 429, res.status !== 400, { status: res.status, detail: res.text.slice(0, 200) });
