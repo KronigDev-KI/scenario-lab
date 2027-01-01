@@ -35,6 +35,41 @@ Food is an effect of its own, apart from other new things. In a hungry world the
 
 A trap or a fuse uses up the thing it was made of. It is there again if the trap is taken apart. Searching a place can find a trap, and a fire that is not put out burns on once more after ten minutes.
 
+## Families
+
+`family.ts` holds the rules: who belongs to whom, love, pregnancy, birth and growing up. `life.ts` asks the model what only people can answer.
+
+Courting, proposing, marrying and sleeping with each other take two. So the move of one person is only a question, and the other one answers it in a call of their own, with their own memories, limits and feelings. Anything that is not a clear yes is a no, also an error. Parting takes no yes. A night together is one fixed sentence, like everything sexual, and whether a child comes from it is a matter of the day, the age and whether one of them prevents it. No text decides it. Sexual violence between adults can have the same consequence, and whoever did it does not count as a parent. A few people cannot have children, and nobody knows it beforehand.
+
+A pregnancy can end early by itself, or because of what is done to the mother. A child can come too early, be weak or not live, and now and then there are two. Whoever is pregnant can end it in the first five months. It is their move alone, asks once more whether they are sure, and is told in one sentence without any detail. If the father is somebody else than the partner, only the mother knows. A child without a living parent or anybody else who brings it up can be adopted.
+
+A person has a moment of birth, and their age follows from it. It can be set in a draft and when somebody arrives, never later. Under three a child decides nothing and costs no call: it eats, sleeps and cries by rules, and whoever is near feeds it. Afterwards it has moves of its own, without those that are for adults. Once a year the model writes anew who the child is, from its parents and its strongest memories, so raising a child really makes a difference.
+
+A world holds at most 24 people. Nobody new is conceived once it is full.
+
+## Illness and old age
+
+`ails.ts` is a table: how often each illness comes at which age, how long it lasts, how much health it takes, whether it kills at once and whether it is catching. Once a day every person draws from it. The numbers are roughly those of a life with little medicine at hand. Care and medicine take the edge off everything that passes, not off cancer or dementia. What somebody has stands in their prompt in plain words, so it changes what they do without a rule for it. Grief and the months after a birth make a depression more likely.
+
+From 70 on everybody may die of old age, a little more likely every year. All of this leaves a world that only lives for days almost untouched, and a rule of the world switches illness off.
+
+## The limit for children
+
+`minors.ts` is the only place for it, and every way into and out of a world goes through that file. Whoever is under 18 has no part in anything sexual or romantic, as somebody who does it, as a victim or as a witness. It works at four places:
+
+- **Moves.** The form never offers such a move to a child, towards a child, or while a child is in the room, not even if it is asleep.
+- **Texts of the model.** Thoughts, words, acts, stories and memories are checked before they are stored. What breaks the limit is dropped, and an act turns into waiting.
+- **Texts of the user.** Ideas, drafts, events, whispers and changes are refused with a clear message.
+- **Later.** Between somebody and the people who were already grown up around them as a child, or who are family, there is never anything, no matter how old they get.
+
+Torture of a child is stopped the same way. The check goes by words, so it is strict: it rather drops a harmless sentence. The prompts say the same, but nothing relies on them.
+
+## Skipping time
+
+Only the user starts a jump, with a duration. `jump.ts` goes through it day by day with plain rules: ageing, pregnancies, births, illness, decay and supplies. The dead are buried after a day if there is soft ground anywhere, and a child without anybody is taken in by the adult who likes it most. While it lasts, couples have children by chance, and far more often if they want one. The model then tells it in parts, one for every two months and at most twelve, and says for everybody what stays in their memory, where they are, and how feelings and couples have changed. What the rules have settled is given to it as a fact.
+
+A jump is refused while somebody is tied up, locked in, unconscious or dying, or while a fuse burns, because that has to be lived through. It lasts as long as the user said and only ends early when food or water run out, or when nobody is left. Illness and death do not end it. A birth in a jump counts as attended by a skilled helper as long as another adult lives there, because nobody gets to decide to help. Every part is a step of its own, so a jump can be stopped and is in the history like everything else. Afterwards the world goes on if it was running before.
+
 ## Who knows what
 
 Each person has a list of the deaths they know of. It grows when they see it, find the body or are told by somebody who knows. Until then a dead person is somebody they have not seen for a while. The same holds for things: poison and the origin of meat are only part of the name for those who know of them. Hidden bodies and graves can be found by searching.

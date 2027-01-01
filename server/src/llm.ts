@@ -6,6 +6,7 @@ import https from 'node:https';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { config } from './config.ts';
 import { AppError, type ErrorInfo, errorInfo } from './errors.ts';
+import { sheltered } from './minors.ts';
 
 /** Only characters that Western European text uses, so a multilingual model cannot slip into another script. */
 export const text = (max: number, min = 1) => ({ type: 'string', pattern: `^[A-Za-z0-9ÄÖÜäöüßéèáàçñ ,.!?:;()/%'’„“”‚‘…–-]{${min},${max}}$` });
@@ -26,7 +27,8 @@ export const decent = (v: string) => (EXPLICIT.test(v) ? v.split(/(?<=[.!?…])\
 /** Now and then the model spells a whole German text without umlauts. Only sentences are touched, never a name that has to stay as it is. */
 const SPELT = /(?<!\p{L})(?:da|hin|vor|wo|ge)?(?:fuer|ueber|spaet|frueh|zurueck|hoer|moecht|koenn|muess|waehr|naechs|schluess|tuer|buero|kuech|fuehl|haelt|traeg|laeuf|gruen|groess|stoer|schoen|haend|waer)\p{L}*/iu, TWINS: Record<string, string> = { ae: 'ä', oe: 'ö', ue: 'ü', Ae: 'Ä', Oe: 'Ö', Ue: 'Ü' };
 export const umlauts = (s: string) => (s.length > 40 && SPELT.test(s) ? s.replace(/(?<![aeoqAEOQ])(?:[aou]e|[AOU]e)(?!l{2}|i|u|rst|\p{L}?(?!\p{L}))|(?<![aeoqAEOQ])(?:[ao]e|ue(?=r|n|l|h))(?=\p{L}(?!\p{L}))/gu, (x) => TWINS[x]!) : s);
-const tidyAll = (v: unknown): unknown => (typeof v === 'string' ? tidy(umlauts(decent(v))) : Array.isArray(v) ? v.map(tidyAll) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x)])) : v);
+/** `kids` are the names of all children of the world that asks: no text says anything of them that it must not, whatever it was asked for. */
+const tidyAll = (v: unknown, kids: string[] = []): unknown => (typeof v === 'string' ? tidy(umlauts(sheltered(decent(v), kids))) : Array.isArray(v) ? v.map((x) => tidyAll(x, kids)) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, tidyAll(x, kids)])) : v);
 export type Schema = Record<string, unknown>;
 export type Ask = { system: string; user: string | string[]; schema: Schema; maxTokens?: number; /** How many tokens it may think before it answers. */ think?: number; temperature?: number; signal?: AbortSignal; /** Whose thinking this is. The same person of the same world keeps the same place in the cache of the server. */ seat?: string };
 
@@ -38,9 +40,9 @@ export class LlmError extends AppError {
 }
 
 /** Which world is asking and which server it uses. Set once around all work of a world, so that no single question can forget it. */
-const asking = new AsyncLocalStorage<{ world: number; url: string | null; since: number }>();
+const asking = new AsyncLocalStorage<{ world: number; url: string | null; since: number; kids: string[] }>();
 /** `since` is when somebody last wanted this work done, 0 if nobody has since the lab started. A model that was stopped after that is left alone. */
-export const askFor = <T>(world: number, url: string | null, work: () => Promise<T>, since = Date.now()) => asking.run({ world, url, since }, work);
+export const askFor = <T>(world: number, url: string | null, work: () => Promise<T>, since = Date.now(), kids: string[] = []) => asking.run({ world, url, since, kids }, work);
 
 export class ModelGone extends LlmError { constructor() { super('model_gone', false, true); } }
 /** Each family has its own switch for answering without thinking first, and rejects the others. Mistral has none: only an empty budget stops it. */
@@ -155,7 +157,7 @@ export class Server {
     return { id_slot: at };
   }
 
-  async ask<T>(a: Ask, world: number | null = null, since = Date.now()): Promise<T> {
+  async ask<T>(a: Ask, world: number | null = null, since = Date.now(), kids: string[] = []): Promise<T> {
     const wasUp = this.up, { stats } = this;
     return this.slot(async () => {
       let last: Error = new LlmError('model_failed', false);
@@ -179,7 +181,7 @@ export class Server {
           stats.recent.push({ at: Date.now(), tokens: j.usage?.completion_tokens ?? 0 });
           const choice = j.choices[0];
           if (!choice || choice.finish_reason === 'length') throw new LlmError('answer_too_long', true);
-          const value = tidyAll(JSON.parse(choice.message.content)) as T;
+          const value = tidyAll(JSON.parse(choice.message.content), kids) as T;
           stats.lastError = null;
           return value;
         } catch (e) {
@@ -205,4 +207,4 @@ export function serverAt(url: string | null = null): Server {
 }
 // A wrong LLM_URL shows at the start and not with the first question.
 serverAt();
-export const ask = <T>(a: Ask): Promise<T> => { const from = asking.getStore(); return serverAt(from?.url).ask<T>(a, from?.world, from?.since); };
+export const ask = <T>(a: Ask): Promise<T> => { const from = asking.getStore(); return serverAt(from?.url).ask<T>(a, from?.world, from?.since, from?.kids); };

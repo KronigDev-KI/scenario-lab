@@ -2,10 +2,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { bodyOf, stageOf } from '../../../server/src/body.ts';
+import { monthOf } from '../../../server/src/family.ts';
 import { gates, type Side, touching } from '../../../server/src/map.ts';
 import type { Person, Place, World } from '../../../server/src/world.ts';
 import { arrange, type Set as Placed } from './arrange.ts';
-import { Figure } from './figure.ts';
+import { Figure, shapeOf } from './figure.ts';
 import { Land } from './land.ts';
 import { HOURS, hourOf } from './light.ts';
 import { bake, box, piece, prop, shine } from './props.ts';
@@ -125,7 +126,7 @@ export class Stage {
   private pick(e: PointerEvent) {
     const r = this.renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     let best: string | null = null, near = 34;
-    for (const [id, f] of this.figures) { const p = this.project(f.group.position, 0.55); const d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = id; } }
+    for (const [id, f] of this.figures) { const p = this.project(f.group.position, 0.55 * f.size); const d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = id; } }
     this.onPick(best);
   }
   lookAt(id: string) { const f = this.figures.get(id); if (f) { this.focus = f.group.position; this.zoom = 19; } }
@@ -244,7 +245,7 @@ export class Stage {
   private spot(w: World, p: Person, f: Figure): THREE.Vector3 {
     const place = w.places.find((x) => x.id === p.placeId)!, all = this.spots.get(place.id) ?? [], beds = this.beds.get(place.id) ?? [];
     const others = [...this.figures.values()].filter((o) => o !== f && o.placeId === place.id && o.slot >= 0).map((o) => o.slot);
-    const rests = p.sleeping && p.alive && !(p.out! > w.t) && !p.bound && !p.carriedBy;
+    const rests = (p.sleeping || p.age < 1) && p.alive && !(p.out! > w.t) && !p.bound && !p.carriedBy;
     const want = rests ? beds.findIndex((_, i) => !others.includes(100 + i)) : -1;
     if (want >= 0 && f.slot < 100) f.slot = 100 + want;
     if (f.slot < 0 || (f.slot >= 100 && !rests)) { f.slot = all.findIndex((_, i) => !others.includes(i)); if (f.slot < 0) f.slot = p.color % all.length; }
@@ -255,7 +256,9 @@ export class Stage {
   private person(w: World, p: Person) {
     let f = this.figures.get(p.id);
     const fresh = !f;
+    if (f && f.shape !== shapeOf(p)) { const old = f; f = new Figure(p); f.group.position.copy(old.group.position); f.goal = old.goal; f.path = old.path; f.slot = old.slot; f.placeId = old.placeId; f.face = old.face; this.scene.remove(old.group); old.dispose(); this.scene.add(f.group); this.figures.set(p.id, f); }
     if (!f) { f = new Figure(p); this.scene.add(f.group); this.figures.set(p.id, f); }
+    f.grow(p.age, p.alive ? monthOf(w, p) : 0);
     const from = f.placeId !== p.placeId ? w.places.find((x) => x.id === f!.placeId) : null;
     if (f.placeId !== p.placeId) { f.placeId = p.placeId; f.slot = -1; }
     const body = p.alive ? null : bodyOf(w, p);
@@ -285,7 +288,7 @@ export class Stage {
     return { x: ((this.v.x + 1) / 2) * this.host.clientWidth, y: ((1 - this.v.y) / 2) * this.host.clientHeight, visible: this.v.z < 1 };
   }
 
-  private at3(f: Figure) { const a = this.project(f.group.position, f.carrier ? 0.35 : f.sleeping || !f.alive ? 0.6 : 1.32); return { ...a, visible: a.visible && !f.gone }; }
+  private at3(f: Figure) { const a = this.project(f.group.position, (f.carrier ? 0.35 : f.sleeping || !f.alive ? 0.6 : 1.32) * f.size); return { ...a, visible: a.visible && !f.gone }; }
 
   private tone = new THREE.Color();
   private light(now: number) {
@@ -314,7 +317,7 @@ export class Stage {
     const gap = ((this.hour - this.shownHour + 36) % 24) - 12; // Take the short way round midnight.
     this.shownHour = (this.shownHour + gap * Math.min(1, dt * 2.5) + 24) % 24; this.light(now);
     let moving = Math.abs(gap) > 0.05;
-    for (const [id, f] of this.figures) { if (f.step(dt, this.ground, reduced.matches)) moving = true; f.ring.visible = id === this.selected; if (f.slot >= 100 && !f.path.length) f.body.position.y = Math.max(f.body.position.y, 0.5); }
+    for (const [id, f] of this.figures) { if (f.step(dt, this.ground, reduced.matches)) moving = true; f.ring.visible = id === this.selected; if (f.slot >= 100 && !f.path.length) f.body.position.y = Math.max(f.body.position.y, 0.5 / f.size); }
     this.land?.step(reduced.matches ? 0 : dt, this.tone);
     if (moving) this.busyUntil = now + 200;
     if (this.focus) { const k = Math.min(1, dt * 4), d = this.camera.position.clone().sub(this.controls.target); this.controls.target.lerp(this.focus, k); if (d.length() > this.zoom) d.multiplyScalar(1 - k * 0.35); this.camera.position.copy(this.controls.target).add(d); }

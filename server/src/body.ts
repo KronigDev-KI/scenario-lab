@@ -1,6 +1,8 @@
 /** Bodies: what holds the living back, and what becomes of the dead. Plain rules, no model calls. */
+import { ease } from './ails.ts';
 import { texts } from './i18n/index.ts';
 import { settingOf } from './map.ts';
+import { grown } from './minors.ts';
 import { type Item, type Person, type Place, type World, type WorldEvent, clamp, place, remember } from './world.ts';
 
 /* ---------- the living ---------- */
@@ -26,8 +28,10 @@ export function learn(w: World, p: Person, x: Person) {
 
 /* ---------- carrying ---------- */
 
-const power = (p: Person) => (p.health / 100) * (1 - p.needs.fatigue / 250) * (p.age < 60 ? 1 : p.age < 72 ? 0.75 : 0.5);
-const weight = (w: World, x: Person) => (!x.alive && stageOf(w, x) === 'bones' ? 0.2 : 0.62);
+/** How much of the strength of a grown person a child has. */
+export const might = (p: Pick<Person, 'age'>) => (p.age < 3 ? 0.02 : p.age < 7 ? 0.15 : p.age < 11 ? 0.35 : p.age < 15 ? 0.6 : p.age < 18 ? 0.85 : 1);
+const power = (p: Person) => (p.health / 100) * (1 - p.needs.fatigue / 250) * (p.age < 60 ? 1 : p.age < 72 ? 0.75 : 0.5) * might(p);
+const weight = (w: World, x: Person) => (!x.alive && stageOf(w, x) === 'bones' ? 0.2 : 0.62) * (x.age < 3 ? 0.15 : x.age < 7 ? 0.3 : x.age < 12 ? 0.5 : x.age < 15 ? 0.8 : 1);
 export const burden = (w: World, p: Person) => w.people.find((x) => x.carriedBy?.includes(p.id));
 export const holders = (w: World, x: Person) => w.people.filter((p) => p.alive && x.carriedBy?.includes(p.id));
 export const liftable = (w: World, x: Person, by: Person[]) => by.reduce((a, p) => a + power(p), 0) >= weight(w, x);
@@ -158,7 +162,7 @@ export function itemTruth(w: World, i: Item) {
 }
 /** Takes a part of a body. A body only gives what is still on it. */
 export function takePart(w: World, x: Person, part: Part, qty: number, by: Person | null, knows: string[]): number {
-  const b = (x.body = bodyOf(w, x)), n = clamp(Math.floor(qty), 0, b.left[part]);
+  const b = (x.body = bodyOf(w, x)), n = grown(x) ? clamp(Math.floor(qty), 0, b.left[part]) : 0; // A dead child is left whole.
   if (!n) return 0;
   const t = texts(w.language).items;
   b.left[part] -= n;
@@ -183,6 +187,7 @@ export function deeds(w: World, x: Person, p: Person, minutes: number): { done: 
   if (SOFT.has(here.ground) && minutes >= 40) done.push('buried');
   if (watery(here)) done.push('put_in_water');
   if (minutes >= 60 && !b.marks.includes('burnt')) done.push('burnt');
+  if (!grown(x)) return { done, parts: [] }; // Nobody undresses or cuts up a dead child.
   if (b.left.clothes) done.push('undressed');
   if (!bones && blade && !b.marks.includes('opened')) done.push('opened');
   if (!bones && b.marks.includes('opened') && !b.marks.includes('sewn_up')) done.push('sewn_up');
@@ -226,4 +231,10 @@ export function restore(w: World, p: Person) {
 
 /** `harm` is spread over the hours. With a cause it is a wound, otherwise poison or illness. */
 export function sicken(w: World, p: Person, harm: number, hours: number, delay = 0, cause?: string) { (p.ill ??= []).push({ from: w.t + delay, until: w.t + delay + hours * 60, harm: harm / hours, ...(cause && { cause }) }); }
-export const soothe = (p: Person, rest: number) => { for (const i of p.ill ?? []) i.harm *= rest; };
+export const soothe = (p: Person, rest: number) => { for (const i of p.ill ?? []) i.harm *= rest; ease(p, rest); };
+/** Those who live on bury somebody they know of, in the nearest soft ground. What lies hidden stays hidden. Says where. */
+export function bury(w: World, x: Person): string | null {
+  const { lies } = bodyOf(w, x), now = place(w, x.placeId), soft = (o?: Place) => !!o && !o.indoor && SOFT.has(o.ground), to = soft(now) ? now! : w.places.find((o) => soft(o)); if (x.alive || !to || (lies !== 'open' && lies !== 'covered')) return null;
+  const all = w.people.filter((o) => o.alive); for (const o of all) learn(w, o, x);
+  delete x.carriedBy; x.placeId = to.id; doTo(w, x, 'buried', null, all.map((o) => o.id)); return to.name;
+}

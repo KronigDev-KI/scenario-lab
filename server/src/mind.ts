@@ -3,38 +3,50 @@ import { canTalk, allMoves, legalMoves, menu, others, type Move, witness } from 
 import { aware, bodyLook, bodyName, burden, type Deed, deadAt, deeds, doTo, foul, hasBlade, helpless, holders, human, itemName, knockOut, letGo, liftable, lockedIn, nerve, type Part, rouse, sicken, smellAt, soothe, spoiled, stageOf, takePart, travel, visibleDead } from './body.ts';
 import { type Language, texts } from './i18n/index.ts';
 import { doorsOf, handy, hasKey, isKey, type KeySpot, opensBy, putKey, setDoor, ways } from './doors.ts';
+import { ailsOf, looksIll } from './ails.ts';
+import { APART, conceive, kin, mayCarry, mayLove, miscarry, monthOf, sameBlood, showing } from './family.ts';
 import { config } from './config.ts';
 import { UserError } from './errors.ts';
 import { ask, prose, text, type Schema } from './llm.ts';
-import { type Gender, slots, withAges, withNames } from './cast.ts';
+import { childrenIn, type Gender, ofFamily, seats } from './cast.ts';
 import { building, buried, fit, furnish, HOUSEHOLD, sensible, SETTINGS, settle, type Setting, type Side } from './map.ts';
-import { GROUNDS, type Item, FURNITURE, ITEM_KINDS, type ItemKind, type Person, type Place, type Trap, type World, type WorldEvent, clamp, clockOf, connect, dayOf, disconnect, hurt, itemsOf, living, newId, person, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
+import { childlike, grown, improper, minors, sheltered, unfit } from './minors.ts';
+import { type Bond, BONDS, GROUNDS, type Item, FURNITURE, ITEM_KINDS, type ItemKind, type Person, type Place, type Trap, type World, type WorldEvent, clamp, clockOf, connect, dayOf, disconnect, hurt, itemsOf, living, newId, person, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
 
-const obj = (properties: Record<string, unknown>): Schema => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
-const list = (items: unknown, max: number, min = 0) => ({ type: 'array', items, maxItems: max, minItems: min });
-const int = (minimum: number, maximum: number) => ({ type: 'integer', minimum, maximum });
+export const obj = (properties: Record<string, unknown>): Schema => ({ type: 'object', additionalProperties: false, required: Object.keys(properties), properties });
+export const list = (items: unknown, max: number, min = 0) => ({ type: 'array', items, maxItems: max, minItems: min });
+export const int = (minimum: number, maximum: number) => ({ type: 'integer', minimum, maximum });
 
 /** The word for a value: one more word than limits. */
 const word = (words: string[], limits: number[], v: number) => words[limits.filter((l) => v >= l).length]!;
+export const feeling = (w: World, p: Person, o: Person) => word(texts(w.language).feelings, [-59, -24, 15, 45, 75], p.relations[o.id]?.value ?? 0);
+/** What somebody is to somebody else, in words. Empty if they are nothing to each other. */
+export const kinText = (w: World, p: Person, o: Person) => { const k = kin(w, p, o); return k ? texts(w.language).kin[k][o.gender === 'man' ? 0 : o.gender === 'woman' ? 1 : 2] : ''; };
+/** What everybody has to keep to where children live, or nothing in a world of adults. */
+export const withKids = (w: World) => minors(w).length > 0;
 /** Poison, illness or a wound that is at work right now. */
+/** What somebody has, in words they would use themselves. */
+const ailments = (w: World, p: Person) => ailsOf(p).map((x) => texts(w.language).ails[x].feels);
 const unwell = (w: World, p: Person) => !!p.ill?.some((i) => i.from < w.t && i.until > w.t);
 /** What one can see of somebody. The game master also gets to know who sleeps. */
 function stateOf(w: World, p: Person, asleep = false): string[] {
   const { state: s } = texts(w.language), out = (p.out ?? 0) > w.t, held = holders(w, p)[0];
-  return [...(out ? [s.out] : asleep && p.sleeping ? [s.asleep] : []), ...(p.bound ? [s.bound] : []), ...(p.locked === p.placeId ? [s.locked] : []), ...(p.health < 55 || unwell(w, p) ? [s.ill] : []), ...(held ? [s.carried(held.name)] : [])];
+  return [...(out ? [s.out] : asleep && p.sleeping ? [s.asleep] : []), ...(p.bound ? [s.bound] : []), ...(p.locked === p.placeId ? [s.locked] : []), ...(p.health < 55 || unwell(w, p) || looksIll(p) ? [s.ill] : []), ...(showing(w, p) ? [s.pregnant] : []), ...(held ? [s.carried(held.name)] : [])];
 }
 export function bodyText(w: World, p: Person) {
   const n = p.needs, b = texts(w.language).body, steps = [35, 65, 90];
-  return [...(w.rules.needs ? [word(b.hunger, steps, n.hunger), word(b.thirst, steps, n.thirst)] : []), word(b.fatigue, steps, n.fatigue), word(b.stress, steps, n.stress), word(b.health, [25, 55, 85], p.health), ...(unwell(w, p) ? [b.ill] : [])].join(', ');
+  return [...(w.rules.needs ? [word(b.hunger, steps, n.hunger), word(b.thirst, steps, n.thirst)] : []), word(b.fatigue, steps, n.fatigue), word(b.stress, steps, n.stress), word(b.health, [25, 55, 85], p.health), ...(monthOf(w, p) ? [b.pregnant(monthOf(w, p))] : []), ...(p.sterile ? [b.sterile] : []), ...(unwell(w, p) ? [b.ill] : []), ...ailments(w, p)].join(', ');
 }
-const when = (w: World, t: number) => texts(w.language).when(dayOf(w, t), clockOf(w, t));
+export const when = (w: World, t: number) => texts(w.language).when(dayOf(w, t), clockOf(w, t));
 const things = (w: World, items: Item[], viewer: Person | null) => items.map((i) => `${i.qty}x ${itemName(w, i, viewer)}`).join(', ') || texts(w.language).nothing;
 const names = (w: World, ids: string[]) => ids.map((e) => place(w, e)?.name ?? '').filter(Boolean);
 /** The ways out of here, as this person sees them: a shut door shows, where its key is does not. */
 const exitsOf = (w: World, here: Place, p: Person | null) => here.exits.map((e) => place(w, e)).filter((o) => !!o).map((o) => (o.locked ? `${o.name} (${hasKey(w, p, o) ? texts(w.language).door.yours : texts(w.language).door.shut})` : o.name));
 
 /** Same for everybody in a run, so the server can reuse it from its cache. */
-const system = (w: World) => { const t = texts(w.language); return t.person({ moves: allMoves(t, w), premise: w.premise, tone: w.tone, needs: w.rules.needs, death: w.rules.death }); };
+export const system = (w: World) => { const t = texts(w.language); return t.person({ moves: allMoves(t, w), premise: w.premise, tone: w.tone, needs: w.rules.needs, death: w.rules.death, kids: withKids(w) }); };
+/** How somebody of this age thinks. Empty for everybody who is grown up. */
+const stageText = (w: World, p: Person) => (grown(p) ? '' : texts(w.language).family.stages[p.age < 6 ? 0 : p.age < 14 ? 1 : 2]!);
 
 /**
  * The prompt of one person, as several messages. The model server can only continue from the end of an earlier message,
@@ -51,8 +63,8 @@ export function situation(w: World, p: Person, mute = false): string[] {
   for (const o of near) seen[o.id] = w.t;
   // Somebody dead whom nobody recognises is simply missing, wherever they lie.
   const gone = (o: Person) => known[o.id] !== true && (o.placeId !== p.placeId || !o.alive);
-  return [t.identity({ ...p, old: old.map(line) }), ...log, t.now({
-    views: w.people.filter((o) => o.id !== p.id && (p.relations[o.id] || (o.placeId === p.placeId && (o.alive || known[o.id] === true)))).map((o) => { const r = p.relations[o.id]; return { name: o.name, role: o.role, feeling: word(t.feelings, [-59, -24, 15, 45, 75], r?.value ?? 0), note: r?.note ?? '', dead: known[o.id] === true && !o.alive, missing: gone(o) && seen[o.id] !== undefined && w.t - seen[o.id]! >= 720 ? t.missing(when(w, seen[o.id]!)) : '' }; }),
+  return [t.identity({ ...p, old: old.map(line), stage: stageText(w, p) }), ...log, t.now({
+    views: w.people.filter((o) => o.id !== p.id && (p.relations[o.id] || kin(w, p, o) || (o.placeId === p.placeId && (o.alive || known[o.id] === true)))).map((o) => { const r = p.relations[o.id]; return { name: o.name, role: [o.role, kinText(w, p, o), grown(o) ? '' : `${o.age}`].filter(Boolean).join(', '), feeling: feeling(w, p, o), note: r?.note ?? '', dead: known[o.id] === true && !o.alive, missing: gone(o) && seen[o.id] !== undefined && w.t - seen[o.id]! >= 720 ? t.missing(when(w, seen[o.id]!)) : '' }; }),
     limits: p.limits || t.limits, when: when(w, w.t), place: here.name, description: [here.description, ...here.facts].join(' '), exits: exitsOf(w, here, p), beyond: w.places.filter((o) => o !== here && !here.exits.includes(o.id) && (o.since === undefined || p.memories.some((m) => m.text.includes(o.name)))).map((o) => o.name),
     near: near.map((o) => ({ name: o.name, doing: (o.out ?? 0) > w.t ? t.doing.out : o.sleeping ? t.doing.sleeping : o.doing || t.doing.standing, state: stateOf(w, o).filter((s) => s !== t.state.out) })),
     dead: visibleDead(w, p.placeId, p).map((x) => `${bodyName(w, x, p)} (${bodyLook(w, x)})`), smell: t.smell[smellAt(w, p.placeId)] ?? '',
@@ -105,8 +117,11 @@ function fates(w: World, who: Person[], along: boolean, seen: boolean, actor: Pe
     who: { enum: some.map((p) => p.name) }, body: { enum: body },
     state: { enum: STATES.filter((s) => (s !== 'free' || held) && (s !== 'awake' || out) && (!ALONG.has(s) || along)) }, ...(seen && { saw_who: { type: 'boolean' } }),
   }), others = who.filter((p) => p !== actor);
+  // What nobody ever does to a child, to their own family or before the eyes of a child is not even on offer.
+  const watched = (p: Person) => present(w, p.placeId).some((x) => !grown(x)), open = (p: Person) => grown(p) && !watched(p) && (!actor || p === actor || mayLove(w, actor, p));
+  const groups = [others.filter(open), others.filter((p) => grown(p) && !open(p)), others.filter((p) => !grown(p))], spared = (p: Person, l: readonly string[]) => l.filter((h) => (h !== 'assaulted' || open(p)) && (h !== 'tortured' || grown(p)));
   // Somebody who wants to hurt nobody may push or slip, but does not kill in passing. And nobody dies of looking through a shelf: of their own act only those die who want to, or whom it goes wrong for.
-  return list({ anyOf: [...(others.length ? [fate(others, o.gentle ? GENTLE : harms)] : []), ...(actor && who.includes(actor) ? [fate([actor], o.deadly ? harms : harms.filter((h) => h !== 'killed' && h !== 'dying'))] : [])] }, Math.min(who.length, 12)) as Schema;
+  return list({ anyOf: [...groups.filter((g) => g.length).map((g) => fate(g, spared(g[0]!, o.gentle ? GENTLE : harms))), ...(actor && who.includes(actor) ? [fate([actor], spared(actor, o.deadly ? harms : harms.filter((h) => h !== 'killed' && h !== 'dying')))] : [])] }, Math.min(who.length, 12)) as Schema;
 }
 
 const MEAL = new Set<ItemKind>(['food', 'drink']);
@@ -509,7 +524,7 @@ export async function judge(w: World, a: Act, signal?: AbortSignal): Promise<Ver
   const secretly = (knows?: string[]) => (p && !knows?.includes(p.id) ? ` [${t.gm.unknown}]` : '');
   const thing = (i: Item) => `${i.qty}x ${itemName(w, i, p)}${i.taint && !(p && i.taint.knows.includes(p.id)) ? ` [${t.items.tainted}${secretly(i.taint.knows)}]` : ''}`;
   const { hits, endsIn: end, later, shuts_in, has_after: counted, pocketed = [], doors_after: doors, hurdle: _, ...r } = await ask<Omit<Verdict, 'endsIn' | 'doors_after'> & { endsIn: string | Found; shuts_in?: string; has_after?: Record<string, number>; pocketed?: string[]; doors_after?: Record<string, string>; hits?: Record<string, Fate['body']>; hurdle?: string; later?: { goes_off: 'never' | 'as_before' } | Omit<Extract<Effect, { kind: 'trap' }>, 'kind'> }>({
-    system: t.judge({ premise: w.premise, tone: w.tone, places: w.places.map((o) => o.name), death: w.rules.death }),
+    system: t.judge({ premise: w.premise, tone: w.tone, places: w.places.map((o) => o.name), death: w.rules.death, kids: withKids(w) }),
     user: t.judgeAsk({
       place: [`${here.name}.`, here.description, ...here.facts].join(' '), exits: exitsOf(w, here, p), locks: locks.map((o) => o.name), open: loose.map((o) => `${o.name}${o.locked === undefined ? ` (${t.door.none})` : ''}`), keys: keyed.map((o) => `${o.name} (${o.locked ? t.door.shut : t.door.open}${inSight.includes(o) ? `, ${t.door.lies}` : ''})`), beyond: far.filter((n) => !names(w, here.exits).includes(n)), present: near.filter((o) => o !== p).map((o) => `${o.name} (${sketch(w, o)})`), next: beside.map((o) => t.gm.at(`${o.name} (${[...stateOf(w, o, true), bodyText(w, o)].join(', ')})`, place(w, o.placeId)!.name)),
       dead: can.map(({ x, done, parts }) => `${x.name} (${bodyLook(w, x)}, ${t.gm.died(x.how ?? x.cause ?? '')}${done[0] === 'found' ? `, ${t.gm.unknown}` : ''}${done.length || parts.length ? `; ${t.gm.can([...done, ...parts].join(', '))}` : ''}${p && done[0] !== 'found' && !hasBlade(w, p) && stageOf(w, x) !== 'bones' ? `; ${t.gm.noBlade}` : ''})`), traps: traps.map((x) => `${x.what}${secretly(x.knows)}`),
@@ -590,6 +605,9 @@ function strike(w: World, o: Person, f: Fate, story: string, by: Person | null, 
   if (body === 'injured' || body === 'tortured' || body === 'assaulted' || body === 'badly_injured') hurt(w, o, Math.min(POINTS[body], o.health - 3), cause, look);
   if (body === 'sickened') sicken(w, o, 25, 12);
   if (body === 'dying') { o.health = Math.min(o.health, 20); sicken(w, o, 60, 10, 0, cause); }
+  // An unborn child does not always survive what is done to its mother, and violence can leave her with one.
+  if (o.pregnant && w.rules.death && (body === 'badly_injured' || body === 'tortured' || body === 'dying') && random(w) < 0.35) out.push(...miscarry(w, o));
+  if (body === 'assaulted' && by && by !== o) conceive(w, by, o, false, true);
   switch (f.state) {
     case 'bound': o.bound = true; letGo(w, o); break;
     // With the key in hand it is the door that locks, for everybody.
@@ -638,9 +656,20 @@ function senseless(story: string, near: Person[], by: Person | null, touched: Pe
   return out;
 }
 
+/** Whether something is told or done here that has no place where children are. The forms do not offer it, and this holds where it turns up all the same. */
+function forbidden(w: World, story: string, near: Person[], fates: Fate[], by: Person | null = null): boolean {
+  const hit = fates.flatMap((f) => { const o = living(w).find((x) => x.name === f.who); return o ? [{ o, f }] : []; });
+  return unfit(w, story, near, hit.filter(({ f }) => f.body !== 'unharmed' && f.body !== 'treated').map(({ o }) => o)) || hit.some(({ o, f }) => (f.body === 'assaulted' && (!grown(o) || present(w, o.placeId).some((x) => !grown(x)) || (!!by && by !== o && !mayLove(w, by, o)))) || (f.body === 'tortured' && !grown(o)));
+}
+
 /** Makes a verdict true: only for those the act can reach, and nobody learns more than they could notice. */
 export function enact(w: World, a: Act, v: Verdict): WorldEvent[] {
   const t = texts(w.language), here = place(w, a.placeId) as Place, by = person(w, a.by) ?? null, p = a.trap ? null : by, blast = !!v.force && v.force !== 'none';
+  if (forbidden(w, `${a.what} ${v.result}`, present(w, here.id), v.people ?? [], p)) {
+    if (!p) return [];
+    remember(p, w.t, t.family.stopped, 1); p.doing = t.doing.watching;
+    return [{ t: w.t, kind: 'action', placeId: here.id, actorId: p.id, targetId: null, text: t.family.nothing(p.name), weight: 0 }];
+  }
   const beside = new Set(here.exits), touched = new Map<Person, Fate>(), open = w.places.filter((o) => !o.locked);
   const failed = v.outcome?.endsWith('fails') && !blast;
   for (const x of v.people ?? []) {
@@ -726,14 +755,16 @@ export function enact(w: World, a: Act, v: Verdict): WorldEvent[] {
 
 /** Something happens to the world: sent by the user or by the director. */
 export async function happen(w: World, wish: string, origin: 'god' | 'world', signal?: AbortSignal): Promise<WorldEvent[]> {
-  const t = texts(w.language), all = living(w);
+  const t = texts(w.language), all = living(w), refuse = (): WorldEvent[] => { if (origin === 'god') throw new UserError('minors'); return []; };
+  if (improper(wish, minors(w).map((k) => k.name))) return refuse();
   const space = w.places.length < MOST_PLACES;
   const r = await ask<{ new_places?: (Site & { next_to: string; locked: boolean })[]; asks_for_new_place?: boolean; event: string; where: string; people?: Fate[]; effects: Effect[]; dead_now?: string[] }>({
-    system: t.happen(w),
+    system: t.happen({ ...w, kids: withKids(w) }),
     user: t.happenAsk({ when: when(w, w.t), wish, places: w.places.map((o) => ({ name: o.locked ? `${o.name} (${t.door.shut})` : o.name, description: [o.description, ...o.facts].join(' '), present: present(w, o.id).map((p) => [p.name, ...stateOf(w, p, true)].join(' ')), dead: visibleDead(w, o.id).map((x) => `${x.name} (${bodyLook(w, x)})`), things: things(w, w.items.filter((i) => i.placeId === o.id), null) })) }),
     // Whether the event asks for a new place is settled first, so it does not end up as a sentence only.
     schema: obj({ ...(space ? { new_places: list(obj({ name: text(28, 3), next_to: { enum: w.places.map((p) => p.name) }, description: text(200, 10), ground: { enum: GROUNDS }, indoor: { type: 'boolean' }, size: int(1, 3), locked: { type: 'boolean' } }), Math.min(2, MOST_PLACES - w.places.length)) } : { asks_for_new_place: { type: 'boolean' } }), where: { enum: [...w.places.map((p) => p.name), t.everywhere] }, ...(all.length && { people: fates(w, all, false, false) }), effects: effects(w, w.items.filter((i) => i.placeId), null, true), event: text(420, 10), ...(all.length && { dead_now: list({ enum: all.map((o) => o.name) }, Math.min(all.length, 12)) }) }), maxTokens: 900 + 40 * Math.min(all.length, 12), temperature: 0.6, signal,
   });
+  const spot = w.places.find((p) => p.name === r.where); if (forbidden(w, `${wish} ${r.event}`, spot ? present(w, spot.id) : all, r.people ?? [])) return refuse();
   if (r.asks_for_new_place && origin === 'god') throw new UserError('places_full');
   const isNew: { place: Place; next: Place }[] = [];
   for (const { next_to, locked, ...s } of r.new_places ?? []) { const next = w.places.find((o) => o.name === next_to)!; if (w.places.some((o) => o.name.toLowerCase() === s.name.toLowerCase())) continue; const { place: o } = addPlace(w, s, [next]); if (locked) o.locked = true; isNew.push({ place: o, next }); }
@@ -755,7 +786,7 @@ export async function happen(w: World, wish: string, origin: 'god' | 'world', si
 export async function inventPlace(w: World, wish: string, set: Partial<Site>, next: Place[], always: boolean, signal?: AbortSignal): Promise<Site & { notice?: string }> {
   const t = texts(w.language), fixed = <T>(v: T | undefined, or: unknown) => (v === undefined ? or : { const: v });
   return ask<Site & { notice?: string }>({
-    system: t.invent, user: t.inventPlace({ premise: w.premise, places: w.places.map((o) => ({ name: o.name, description: o.description })), wish, next: next.map((o) => o.name), always }),
+    system: t.invent(withKids(w)), user: t.inventPlace({ premise: w.premise, places: w.places.map((o) => ({ name: o.name, description: o.description })), wish, next: next.map((o) => o.name), always }),
     schema: obj({ name: fixed(set.name, text(28, 3)), indoor: fixed(set.indoor, { type: 'boolean' }), ground: fixed(set.ground, { enum: GROUNDS }), size: fixed(set.size, int(1, 3)), description: prose(260, 25), props: list({ enum: FURNITURE }, 7, 1), ...(!always && { notice: text(220, 15) }) }), maxTokens: 700, temperature: 0.3, signal,
   });
 }
@@ -776,10 +807,11 @@ export async function reflect(w: World, p: Person, signal?: AbortSignal): Promis
     schema: obj({ self: text(600, 20), keep: list(text(280, 10), 5, 1), plan: text(220, 5), people: list(obj({ who: { enum: known.length ? known.map((o) => o.name) : [p.name] }, change: int(-25, 25), view: text(180, 5) }), known.length ? 4 : 0), limits: text(400, 0) }),
     maxTokens: 1150, temperature: 0.6, signal,
   });
-  p.self = r.self; p.plan = r.plan;
-  if (r.limits?.trim().length > 20) p.limits = r.limits.trim();
-  p.memories = [...p.memories.filter((m) => m.t < p.reflectedAt || m.weight >= 2.5), ...r.keep.map((x) => ({ t: w.t, text: x, weight: 3, turn: p.turn }))].sort((a, b) => a.t - b.t);
-  for (const m of r.people) { const o = w.people.find((x) => x.name === m.who && x.id !== p.id); if (o) relate(w, p, o, m.change, m.view); }
+  const fit = grown(p) ? (s: string) => s : childlike;
+  p.self = fit(r.self); p.plan = fit(r.plan);
+  if (r.limits?.trim().length > 20) p.limits = fit(r.limits.trim());
+  p.memories = [...p.memories.filter((m) => m.t < p.reflectedAt || m.weight >= 2.5), ...r.keep.map((x) => ({ t: w.t, text: fit(x), weight: 3, turn: p.turn }))].sort((a, b) => a.t - b.t);
+  for (const m of r.people) { const o = w.people.find((x) => x.name === m.who && x.id !== p.id); if (o) relate(w, p, o, m.change, grown(o) ? fit(m.view) : childlike(m.view)); }
   p.reflectedAt = w.t;
 }
 
@@ -788,7 +820,7 @@ export const narrate = (w: World, events: WorldEvent[], before: string, signal?:
   const t = texts(w.language), name = (id: string | null) => person(w, id)?.name ?? '';
   // What was only set, like a number or a rule, did not happen to anybody.
   const log = events.filter((e) => e.kind !== 'god' || e.weight > 0).map((e) => `${when(w, e.t)} [${place(w, e.placeId)?.name ?? t.everywhere}] ${e.kind === 'speech' ? t.log.said(name(e.actorId), e.targetId ? name(e.targetId) : null, e.text) : e.kind === 'relation' ? t.log.relation(name(e.actorId), name(e.targetId), e.text, `${(e.delta ?? 0) > 0 ? '+' : ''}${e.delta}`) : e.text}`).join('\n');
-  return ask<Chapter>({ system: t.narrate(w.premise), user: t.narrateAsk(before, log), schema: obj({ title: text(80, 4), text: text(1400, 40), tension: int(0, 100), turning: text(260, 0) }), maxTokens: 900, temperature: 0.5, signal });
+  return ask<Chapter>({ system: t.narrate(w.premise, withKids(w)), user: t.narrateAsk(before, log), schema: obj({ title: text(80, 4), text: text(1400, 40), tension: int(0, 100), turning: text(260, 0) }), maxTokens: 900, temperature: 0.5, signal });
 };
 
 /* ---------- inventing a scenario ---------- */
@@ -796,7 +828,7 @@ export const narrate = (w: World, events: WorldEvent[], before: string, signal?:
 export type Draft = {
   language: Language; title: string; premise: string; tone: string; startMinute: number; setting?: Setting; rules: World['rules'];
   places: { name: string; description: string; indoor: boolean; ground: Place['ground']; size: number; props: string[]; exits: string[]; facts: string[]; lock?: { key: KeySpot | null } }[];
-  people: { name: string; age: number; role: string; character: string; goal: string; secret: string; limits?: string; voice: string; place: string }[];
+  people: { name: string; age: number; gender?: Gender; role: string; character: string; goal: string; secret: string; limits?: string; voice: string; place: string; parents?: string[]; partner?: { name: string; as: Bond }; pregnant?: number }[];
   items: { name: string; kind: ItemKind; qty: number; place: string; hidden: boolean }[];
   relations: { from: string; to: string; value: number; note: string }[];
 };
@@ -804,12 +836,14 @@ export type InventStage = 'world' | 'people' | 'things';
 
 /** Ideas in which a lock may play a part. Only then is it asked for, so not every cellar ends up locked. */
 const LOCKS = /schlüssel|schloss|abgeschlossen|verschlossen|verriegelt|(?:ab|zu|ver)gesperrt|versperrt|lock|(?<!\p{L})keys?(?!\p{L})/iu;
+/** Ideas in which somebody is pregnant. */
+const EXPECTS = /schwanger|(?<!\p{L})erwarte\p{L}*(?!\p{L})[^.!?]*(?:kind|baby|zwilling|nachwuchs)|unterwegs|pregnan|expecting|(?<!\p{L})due(?!\p{L})|on the way/iu;
 const noStop = (s: string) => s.replace(/\.$/, '');
 /** "Dr. Anna Berger" is called Anna. */
 const firstName = (s: string) => { const words = s.trim().split(/\s+/), i = words.findIndex((x) => !/^(?:dr|prof|doktor|doctor|professor|herr|frau|mr|mrs|ms)\.?$/i.test(x)); return words[Math.max(i, 0)]!; };
 
 export async function invent(idea: string, count: number, language: Language, onStage: (s: InventStage) => void, signal?: AbortSignal): Promise<Draft> {
-  const t = texts(language), system = t.invent;
+  const t = texts(language); let system = t.invent(childrenIn(idea).some((k) => !k.adult));
   onStage('world');
   // First the plan, then every place on its own, knowing its neighbours. In one go the model tends to stop after the first room.
   const about = { title: text(50, 3), premise: prose(900, 60), tone: prose(90, 5), startHour: int(6, 20), supplies: { type: 'boolean' }, setting: { enum: SETTINGS } }, title = { type: 'string', pattern: '^[A-ZÄÖÜ][A-Za-zÄÖÜäöüßé]{1,17}( [A-Za-zÄÖÜäöüßé]{2,14}| [0-9]{1,3})?$' };
@@ -839,15 +873,18 @@ export async function invent(idea: string, count: number, language: Language, on
   onStage('people');
   // Only names that really stand in the idea, each of them once.
   const known = calls.flatMap((c) => c.named ?? []).map((n) => ({ ...n, name: firstName(n.name) })).filter((n, i, l) => named(n.name).test(idea) && l.findIndex((x) => x.name === n.name) === i);
-  const people: Draft['people'] = [], cast = withAges(withNames(slots(idea, count), known), idea);
+  const people: Draft['people'] = [], cast = seats(idea, count, known), young = cast.filter((c) => c.child);
+  if (improper(idea, young.flatMap((c) => c.name ?? []))) throw new UserError('minors');
+  system = t.invent(young.length > 0);
   // The gender comes before the name, so the name follows it.
-  const Person = ({ gender: g, name, age }: (typeof cast)[number]) => obj({ gender: g ? { const: g } : { enum: ['man', 'woman'] }, name: name ? { const: name } : text(16, 2), age: age ? { const: age } : int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), limits: text(360, 30), secret: text(300, 10), place: somewhere });
+  const Person = ({ gender: g, name, age, child }: (typeof cast)[number]) => obj({ gender: g ? { const: g } : { enum: ['man', 'woman'] }, name: name ? { const: name } : text(16, 2), age: age !== undefined ? { const: age } : child ? int(...child) : int(18, 90), role: text(60, 3), character: text(400, 20), voice: text(240, 10), goal: text(260, 10), limits: text(360, 30), secret: text(300, 10), place: somewhere });
+  const kids = () => [...people.filter((p) => !grown(p)).map((p) => p.name), ...young.flatMap((c) => c.name ?? [])];
   while (people.length < count) {
     const who = cast.slice(people.length, people.length + 4);
     const r = await ask<{ people: Record<string, Draft['people'][number] & { gender: Gender }> }>({ system, user: t.inventPeople(head, people, who), schema: obj({ people: obj(Object.fromEntries(who.map((g, i) => [`person${i + 1}`, Person(g)]))) }), maxTokens: 600 * who.length, temperature: 0.65, signal });
-    for (const { gender: _, ...p } of Object.values(r.people)) if (people.length < count) {
-      const first = firstName(p.name);
-      people.push({ ...p, role: noStop(p.role), name: people.some((x) => x.name === first) ? `${first} ${'BCDEFGH'[people.length % 7]}` : first });
+    for (const p of Object.values(r.people)) if (people.length < count) {
+      const first = firstName(p.name), fit = (x: string) => (grown(p) ? sheltered(x, kids()) : childlike(x));
+      people.push({ ...p, role: noStop(fit(p.role)), character: fit(p.character), goal: fit(p.goal), secret: fit(p.secret), ...(p.limits && { limits: fit(p.limits) }), voice: fit(p.voice), name: people.some((x) => x.name === first) ? `${first} ${'BCDEFGH'[people.length % 7]}` : first });
     }
   }
 
@@ -856,11 +893,18 @@ export async function invent(idea: string, count: number, language: Language, on
   const stock = (min: number) => list(obj({ name: text(34, 3), qty: int(1, 99), place: somewhere, hidden: { type: 'boolean' } }), 5, min);
   const need = world.supplies ? 1 : 0;
   const locked = world.places.filter((o) => o.locked).map((o) => o.name);
-  const rest = await ask<{ relations: Draft['relations']; keys?: Record<string, { in_idea: boolean; at: string; hidden: boolean }> } & Record<ItemKind, Omit<Draft['items'][number], 'kind'>[]>>({
-    system, user: t.inventThings(head, people, locked),
-    schema: obj({ ...(locked.length && { keys: obj(Object.fromEntries(locked.map((n) => [n, obj({ in_idea: { type: 'boolean' }, at: { enum: [...people.map((p) => p.name), ...names] }, hidden: { type: 'boolean' } })]))) }), food: stock(need), drink: stock(need), medicine: stock(0), weapon: stock(0), tool: stock(0), other: stock(1), relations: list(obj({ from: who, to: who, value: int(-80, 80), note: text(160, 5) }), Math.min(24, count * 2)) }),
+  // Who belongs to whom is only asked where the idea speaks of a family. Whoever could be a parent, and which two could be together, is settled here.
+  const family = ofFamily(idea), older = family ? people.flatMap((c) => { const l = people.filter((p) => p.age - c.age >= APART).map((p) => p.name); return l.length ? [[c.name, l] as const] : []; }) : [], adults = family ? people.filter(grown).map((p) => p.name) : [];
+  const mates = adults.flatMap((a, i) => adults.slice(i + 1).map((b) => `${a} | ${b}`));
+  const carriers = EXPECTS.test(idea) ? people.filter(mayCarry).map((p) => p.name) : [];
+  const rest = await ask<{ parents?: Record<string, string[]>; couples?: { pair: string; as: Bond }[]; pregnant?: { who: string; month: number }[]; relations: Draft['relations']; keys?: Record<string, { in_idea: boolean; at: string; hidden: boolean }> } & Record<ItemKind, Omit<Draft['items'][number], 'kind'>[]>>({
+    system, user: t.inventThings(head, people, locked, { parents: older.map(([n]) => n), couples: mates.length > 0, pregnant: carriers.length > 0 }),
+    schema: obj({ ...(older.length && { parents: obj(Object.fromEntries(older.map(([n, l]) => [n, list({ enum: l }, 2)]))) }), ...(mates.length && { couples: list(obj({ pair: { enum: mates }, as: { enum: BONDS } }), Math.floor(adults.length / 2)) }), ...(carriers.length && { pregnant: list(obj({ who: { enum: carriers }, month: int(1, 9) }), 2) }), ...(locked.length && { keys: obj(Object.fromEntries(locked.map((n) => [n, obj({ in_idea: { type: 'boolean' }, at: { enum: [...people.map((p) => p.name), ...names] }, hidden: { type: 'boolean' } })]))) }), food: stock(need), drink: stock(need), medicine: stock(0), weapon: stock(0), tool: stock(0), other: stock(1), relations: list(obj({ from: who, to: who, value: int(-80, 80), note: text(160, 5) }), Math.min(24, count * 2)) }),
     maxTokens: 3000, temperature: 0.6, signal,
   });
+  for (const p of people) { const l = [...new Set(rest.parents?.[p.name] ?? [])]; if (l.length) p.parents = l; }
+  for (const { who, month } of rest.pregnant ?? []) { const p = people.find((x) => x.name === who); if (p) p.pregnant = month; }
+  for (const { pair, as } of rest.couples ?? []) { const [a, b] = pair.split(' | ').map((n) => people.find((p) => p.name === n)); if (a && b && !a.partner && !b.partner && !sameBlood(people, a.name, b.name)) { a.partner = { name: b.name, as }; b.partner = { name: a.name, as }; } }
   const exits: Record<string, Set<string>> = Object.fromEntries(names.map((n) => [n, new Set<string>()]));
   for (const pair of site.paths) { const [a, b] = pair.split(' | '); if (a && b) { exits[a]?.add(b); exits[b]?.add(a); } }
   // Every place has to be reachable from the first one.
@@ -877,6 +921,6 @@ export async function invent(idea: string, count: number, language: Language, on
     places: world.places.map(({ locked: shut, ...o }) => { const key = rest.keys?.[o.name]; return { ...o, exits: [...exits[o.name]!], facts: [], ...(shut && { lock: { key: key?.in_idea ? (people.some((p) => p.name === key.at) ? { person: key.at } : { place: key.at, hidden: key.hidden }) : null } }) }; }), people,
     // The key to a locked place comes with its lock. Another one that opens nothing would only fool people.
     items: ITEM_KINDS.flatMap((kind) => rest[kind].map((d) => ({ ...d, name: noStop(d.name), kind }))).filter((d) => !isKey(d.name) || !locked.length || !(/^(?:schlüssel|keys?)$/i.test(d.name) || locked.some((n) => d.name.toLowerCase().includes(n.toLowerCase())))),
-    relations: rest.relations.filter((r) => r.from !== r.to),
+    relations: rest.relations.filter((r) => r.from !== r.to).map((r) => ({ ...r, note: kids().some((n) => n === r.from || n === r.to) ? childlike(r.note) : sheltered(r.note, kids()) })),
   };
 }

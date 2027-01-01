@@ -6,7 +6,9 @@ import type { Intervention } from '../../../server/src/god.ts';
 import { clockOf, dayOf, ITEM_KINDS, type ItemKind, type World } from '../../../server/src/world.ts';
 import type { Act } from '../api.ts';
 import { useT } from '../i18n/index.tsx';
+import { infant } from '../../../server/src/family.ts';
 import { Confirm, Dot, EditText, Meter } from '../ui/ui.tsx';
+import { Ails, FamilyOf, useAge } from './Family.tsx';
 
 export function GiveItem({ onGive, label }: { onGive: (name: string, kind: ItemKind, qty: number) => Promise<unknown>; label: string }) {
   const t = useT(), [name, setName] = useState(''), [kind, setKind] = useState<ItemKind>('food'), [qty, setQty] = useState(1);
@@ -19,7 +21,7 @@ export function GiveItem({ onGive, label }: { onGive: (name: string, kind: ItemK
 
 export function PersonPanel({ w, id, act, onBack, onPerson, locked }: { w: World; id: string; act: Act; onBack: () => void; onPerson: (id: string) => void; locked: boolean }) {
   const p = w.people.find((x) => x.id === id);
-  const ui = useT(), t = ui.person, [thought, setThought] = useState('');
+  const ui = useT(), t = ui.person, age = useAge(), [thought, setThought] = useState('');
   if (!p) return null;
   const set = (o: Partial<Extract<Intervention, { type: 'person' }>>) => void act({ type: 'person', person: id, ...o });
   const place = w.places.find((x) => x.id === p.placeId), own = w.items.filter((i) => i.ownerId === id), hidden = w.items.filter((i) => i.hiddenBy === id && i.placeId);
@@ -28,11 +30,11 @@ export function PersonPanel({ w, id, act, onBack, onPerson, locked }: { w: World
   const told = p.alive ? [] : w.people.filter((x) => x !== p && x.alive && (x.knows ? x.knows[p.id] === true : true));
   return (
     <div className="sheet">
-      <header><button type="button" className="btn quiet icon" aria-label={t.back} onClick={onBack}><ArrowLeft size={18} /></button><h2><Dot color={p.color} dead={!p.alive} />{p.name}</h2><span className="muted">{p.age}, {p.role}</span></header>
+      <header><button type="button" className="btn quiet icon" aria-label={t.back} onClick={onBack}><ArrowLeft size={18} /></button><h2><Dot color={p.color} dead={!p.alive} />{p.name}</h2><span className="muted">{age(w, p)}, {p.role}</span></header>
       <div className="sheet-body">
         <p className="lead">{p.alive ? <>{(p.out ?? 0) > w.t ? t.states.out : p.sleeping ? t.asleep : t.mood(p.mood)}<span className="muted"> · {place?.name}</span></> : <>{t.died(dayOf(w, p.diedAt ?? 0), clockOf(w, p.diedAt ?? 0))}<span className="muted"> · {p.cause}</span></>}</p>
         {p.alive && p.plan && <p className="plan">{t.plan(p.plan)}</p>}
-        {!locked && p.alive && <form className="whisper" onSubmit={async (e) => { e.preventDefault(); if (thought.trim() && await act({ type: 'whisper', person: id, text: thought.trim() }, t.whispered(p.name))) setThought(''); }}>
+        {!locked && p.alive && !infant(p) && <form className="whisper" onSubmit={async (e) => { e.preventDefault(); if (thought.trim() && await act({ type: 'whisper', person: id, text: thought.trim() }, t.whispered(p.name))) setThought(''); }}>
           <input className="field grow" placeholder={t.whisper(p.name)} aria-label={t.thought} maxLength={400} value={thought} onChange={(e) => setThought(e.target.value)} /><button type="submit" className="btn" disabled={!thought.trim()}>{t.whisperSend}</button></form>}
         {!!states.length && <div className="states" role="status">{states.map((s) => <span key={s}>{s}</span>)}{held && !locked && <button type="button" className="btn small" onClick={() => set({ free: true })}>{t.free}</button>}</div>}
         {holder && <p className="muted">{t.carriedBy(holder.name)}</p>}
@@ -43,6 +45,8 @@ export function PersonPanel({ w, id, act, onBack, onPerson, locked }: { w: World
           <Meter label={t.fatigue} value={p.needs.fatigue} tone="bad" disabled={locked || !p.alive} onChange={(v) => set({ fatigue: v })} />
           <Meter label={t.stress} value={p.needs.stress} tone="bad" disabled={locked || !p.alive} onChange={(v) => set({ stress: v })} />
         </div>}
+        <Ails p={p} locked={locked} set={set} />
+        <FamilyOf w={w} p={p} locked={locked} set={set} onPerson={onPerson} />
         {p.self && <section><h3>{t.self(p.name)}</h3><p>{p.self}</p></section>}
         {(p.alive || !!own.length) && <section><h3>{t.carries}</h3>
           {own.length ? <ul className="things">{own.map((i) => <li key={i.id}><span>{i.qty > 1 && `${i.qty}× `}{itemTruth(w, i)}</span>{!locked && <button type="button" className="btn quiet icon tiny" aria-label={t.takeAway(i.name)} onClick={() => void act({ type: 'removeItem', item: i.id })}><X size={14} /></button>}</li>)}</ul> : <p className="muted">{t.nothing}</p>}

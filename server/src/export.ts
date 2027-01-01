@@ -1,6 +1,7 @@
 /** A whole world as one JSON file, to analyse it or to retell it. The format is described in docs/export.md. */
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { ailsOf } from './ails.ts';
 import { bodyLook } from './body.ts';
 import { root } from './config.ts';
 import type { Store } from './db.ts';
@@ -18,8 +19,8 @@ export const exportName = (title: string) => `${title.replace(/[\\/:*?"<>|\p{Cc}
 /** What holds somebody back, or what has become of their body. Only there when there is something to say. */
 function states(w: World, p: World['people'][number]) {
   if (!p.alive) return { body: bodyLook(w, p) };
-  const list = [...(p.bound ? ['bound'] : []), ...(shutIn(w, p) ? ['locked_in'] : []), ...((p.out ?? 0) > w.t ? ['unconscious'] : []), ...(p.ill?.some((i) => i.from <= w.t && i.until > w.t) ? ['ill'] : [])];
-  return list.length ? { state: list } : {};
+  const list = [...(p.bound ? ['bound'] : []), ...(shutIn(w, p) ? ['locked_in'] : []), ...((p.out ?? 0) > w.t ? ['unconscious'] : []), ...(p.ill?.some((i) => i.from <= w.t && i.until > w.t) || p.ails ? ['ill'] : [])];
+  return { ...(list.length && { state: list }), ...(p.ails && { ails: ailsOf(p) }), ...(p.pregnant && { pregnant: true }) };
 }
 
 /** Read in small parts, so that a long world does not fill the memory and a running one can go on meanwhile. */

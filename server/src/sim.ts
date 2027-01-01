@@ -1,18 +1,24 @@
 /** The loop that lets a world live. Only a run's own queue may change its world. */
 import { EventEmitter } from 'node:events';
-import { canTalk, entered, loosened, minStay, perform } from './actions.ts';
+import { canTalk, entered, loosened, minStay, perform, proper } from './actions.ts';
 import { discover, rouse } from './body.ts';
 import type { Store, StoredChapter, StoredEvent } from './db.ts';
 import type { Patch } from './delta.ts';
-import { type ErrorInfo, errorInfo } from './errors.ts';
+import { type ErrorInfo, errorInfo, UserError } from './errors.ts';
+import { deliver, labour, type Question, ripe, settle, spareName, stillborn, thinking } from './family.ts';
 import { texts } from './i18n/index.ts';
+import { land, parts, pass, ready } from './jump.ts';
+import * as life from './life.ts';
 import { askFor, LlmError, ModelGone } from './llm.ts';
 import * as model from './mind.ts';
-import { type Trap, type World, type WorldEvent, advance, dayOf, living, person, remember } from './world.ts';
+import { minors } from './minors.ts';
+import { type Person, type Trap, type World, type WorldEvent, advance, DAY, dayOf, living, person, random, remember } from './world.ts';
 
-export type Status = { running: boolean; error: ErrorInfo | null; /** It tries again on its own. */ retrying?: boolean; stopAt: number | null; thinking: string[] };
+export type Status = { running: boolean; error: ErrorInfo | null; /** It tries again on its own. */ retrying?: boolean; stopAt: number | null; thinking: string[]; /** A jump the user asked for: from when until when. */ jump?: { from: number; until: number } | null };
 export type Message = { type: 'step'; n: number; t: number; patch: Patch | null; events: StoredEvent[] } | { type: 'chapter'; chapter: StoredChapter } | { type: 'status'; status: Status };
-export type Brain = Pick<typeof model, 'decide' | 'judge' | 'happen' | 'direct' | 'reflect' | 'narrate'>;
+/** Without an answer about families nobody says yes, names come from a list and children keep the character they have. */
+export type Brain = Pick<typeof model, 'decide' | 'judge' | 'happen' | 'direct' | 'reflect' | 'narrate'> & Partial<Pick<typeof life, 'answer' | 'christen' | 'grow' | 'drift'>>;
+const names = (w: World) => minors(w).map((p) => p.name);
 
 export class Sim extends EventEmitter<{ message: [Message] }> {
   readonly id: number;
@@ -32,7 +38,7 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
   /** When somebody last wanted this world to live. */
   private since = 0;
 
-  constructor(store: Store, id: number, world: World, step: number, brain: Brain = model, modelUrl: string | null = null) {
+  constructor(store: Store, id: number, world: World, step: number, brain: Brain = { ...model, ...life }, modelUrl: string | null = null) {
     super(); this.setMaxListeners(50);
     this.store = store; this.id = id; this.world = world; this.step = step; this.saved = structuredClone(world); this.brain = brain; this.modelUrl = modelUrl;
   }
@@ -49,7 +55,7 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
   /** Run one change after the other, so an intervention never collides with a turn. */
   change<T>(fn: (w: World, signal: AbortSignal) => Promise<{ events: WorldEvent[]; result?: T }>, signal = this.abort.signal, since = Date.now()): Promise<T | undefined> {
     const next = this.queue.then(async () => {
-      const r = await askFor(this.id, this.modelUrl, () => fn(this.world, signal), since);
+      const r = await askFor(this.id, this.modelUrl, () => fn(this.world, signal), since, names(this.world));
       await this.commit(r.events);
       return r.result;
     }).catch((e) => { const { lastChapterAt } = this.world; this.world = structuredClone(this.saved); this.world.lastChapterAt = lastChapterAt; throw e; });
@@ -62,6 +68,7 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
 
   /** `alone`: after a restart, without anybody asking for it. */
   start(stopAt: number | null = null, alone = false) {
+    if (this.status.jump) throw new UserError('jump_running');
     this.since = alone ? 0 : Date.now();
     const noted = this.note(true, stopAt);
     if (this.status.running) this.setStatus({ stopAt }); else { this.setStatus({ running: true, error: null, stopAt }); void this.loop(); }
@@ -76,6 +83,62 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
     await this.queue; await Promise.allSettled([...this.side]);
   }
   async pause() { const noted = this.note(false); await this.still(); await noted; }
+
+  /**
+   * Passes over a stretch of time. This happens only when the user asks for it, and a world that lived goes on living
+   * afterwards. It is made in parts, each a step of its own: a pause keeps what has been told so far.
+   */
+  async jump(minutes: number) {
+    if (this.status.jump) throw new UserError('jump_running');
+    ready(this.world);
+    const lived = this.status.running, goal = this.status.stopAt;
+    if (lived) { await this.still(); } else await this.queue;
+    const w = this.world, from = w.t, end = w.rules.endDay === null ? Infinity : w.rules.endDay * DAY - w.startMinute, until = Math.min(from + minutes, end);
+    try { ready(w); if (until <= from) throw new UserError('jump_end'); } catch (e) { if (lived) void this.start(goal); throw e; }
+    this.since = Date.now(); this.setStatus({ jump: { from, until }, error: null });
+    const job = this.leap(from, until, lived ? { goal } : null).finally(() => this.side.delete(job)); this.side.add(job);
+  }
+  private async leap(from: number, until: number, lived: { goal: number | null } | null) {
+    const { signal } = this.abort, n = parts(until - from); let stop: string | undefined, error: ErrorInfo | null = null;
+    try {
+      const { note, span } = texts(this.world.language).jump;
+      await this.change(async (w) => ({ events: [{ t: w.t, kind: 'god', placeId: null, actorId: null, targetId: null, text: note(span((until - from) / DAY)), weight: 0 }] }), signal);
+      // Every part ends at the same time of day, so day and night do not flicker past.
+      for (let i = 1; i <= n && !stop; i++) stop = await this.change((w, s) => this.stretch(w, i === n ? until : from + Math.round((until - from) * i / n / DAY) * DAY, s), signal);
+    } catch (e) { if (!signal.aborted) { error = errorInfo(e); console.error(`jump ${this.id}:`, (e as Error).message); } }
+    this.setStatus({ jump: null, ...(error && { error }) });
+    if (signal.aborted) return;
+    if (this.step > 0 && this.world.t > from) void this.chapter(true);
+    if (lived && !error) void this.start(lived.goal); else if (lived) void this.note(false);
+  }
+  /** One part of a jump: first what the rules settle, then what people made of it. */
+  private async stretch(w: World, goal: number, signal: AbortSignal): Promise<{ events: WorldEvent[]; result?: string }> {
+    const events: WorldEvent[] = [], from = w.t; let stop: string | undefined;
+    while (w.t < goal && !stop && thinking(w).length) { const d = pass(w, Math.min(goal, w.t + DAY)); events.push(...d.events, ...await this.births(w, signal, true)); stop = d.stop; }
+    land(w);
+    events.push(...await this.brain.drift?.(w, from, events.filter((e) => e.weight > 0).map((e) => e.text), signal) ?? []);
+    await this.grown(w, signal);
+    if (stop) events.push({ t: w.t, kind: 'world', placeId: null, actorId: null, targetId: null, text: stop, weight: 2 });
+    return { events, ...(stop && { result: stop }) };
+  }
+
+  /** Children who come now. */
+  private async births(w: World, signal: AbortSignal, cared = false): Promise<WorldEvent[]> {
+    const events: WorldEvent[] = [];
+    for (let m: Person | undefined; (m = labour(w)[0]);) { const lost = stillborn(w, m); if (lost) { events.push(...lost); continue; } const gender = random(w) < 0.5 ? 'man' : 'woman'; events.push(...deliver(w, m, await this.spared(signal, this.brain.christen?.(w, m, gender, signal)) ?? spareName(w, gender), gender, cared)); }
+    return events;
+  }
+  /** Children who have become a year older. */
+  private async grown(w: World, signal: AbortSignal, most = Infinity) { await Promise.all(ripe(w).slice(0, most).map(async (p: Person) => { await this.spared(signal, this.brain.grow?.(w, p, signal)); p.shaped = p.age; })); }
+  /** A bad answer about one of these things does not hold up the world. */
+  private async spared<T>(signal: AbortSignal, job: Promise<T> | undefined): Promise<T | undefined> { try { return await job; } catch (e) { if (signal.aborted || !(e instanceof LlmError) || e.outage) throw e; return undefined; } }
+  /** Whoever is asked answers for themselves. No answer is a no. */
+  private async answers(w: World, asks: Question[], signal: AbortSignal): Promise<WorldEvent[]> {
+    const events: WorldEvent[] = [];
+    for (const q of asks) events.push(...settle(w, q, await this.spared(signal, this.brain.answer?.(w, q, signal)) ?? { yes: 'no' }));
+    return events;
+  }
+
   /** The server goes down. A chapter in the making is given up, the next start writes it again from the stored events. */
   async close() { this.closing.abort(); await this.still(); }
 
@@ -94,7 +157,7 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
     const signal = this.abort.signal;
     while (this.status.running && !signal.aborted) {
       const w = this.world, end = w.rules.endDay;
-      if (!living(w).length) { this.end(null); break; }
+      if (!thinking(w).length) { this.end(null); break; }
       if ((this.status.stopAt !== null && w.t >= this.status.stopAt) || (end !== null && dayOf(w, w.t) > end)) { this.end(null); break; }
       try {
         await this.change((world, s) => this.turn(world, s), signal, this.since);
@@ -118,7 +181,7 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
 
   /** Everybody whose moment has come. In a conversation one person speaks at a time, the others may act meanwhile. */
   private due(w: World) {
-    const line = living(w).sort((a, b) => a.nextAt - b.nextAt);
+    const line = thinking(w).sort((a, b) => a.nextAt - b.nextAt);
     const first = line[0]!, until = Math.max(first.nextAt, w.t) + Math.ceil(minStay(w) / 3);
     const speaking = new Set<string>(), out: { id: string; mute: boolean }[] = [];
     for (const p of line) {
@@ -160,7 +223,10 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
       events.push(...await this.acts(w, due.map((t) => this.goesOff(w, t)), signal));
       return { events: [...events, ...discover(w)] };
     }
+    const birth = Math.min(Infinity, ...living(w).map((p) => p.pregnant?.due ?? Infinity));
+    if (birth <= at) { events.push(...advance(w, Math.max(birth, w.t)), ...await this.births(w, signal)); return { events: [...events, ...discover(w)] }; }
     events.push(...advance(w, at), ...discover(w));
+    await this.grown(w, signal, 2);
     if (w.rules.director) {
       const gap = w.rules.director === 2 ? 360 : 1080;
       if (w.t - w.lastDirectorAt >= gap) {
@@ -178,11 +244,11 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
       try { return await this.brain.decide(w, p, signal, x.mute); }
       catch (e) { if (e instanceof LlmError && !e.outage) return null; throw e; }
     }));
-    const free: model.Act[] = [];
+    const free: model.Act[] = [], asks: Question[] = [];
     // Everybody chose at the same time. If something happens to somebody before their move counts, they still react to it soon.
     for (const x of active) { const p = person(w, x.id)!; if (!p.sleeping) p.nextAt = Number.MAX_SAFE_INTEGER; }
     for (const [i, x] of active.entries()) {
-      const p = person(w, x.id)!, move = picks[i];
+      const p = person(w, x.id)!, pick = picks[i], move = pick && p.alive ? proper(w, p, pick) : pick;
       if (!p.alive) continue;
       if (p.sleeping) {
         const out = p.out !== undefined, { doing, memory, event } = texts(w.language);
@@ -195,11 +261,12 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
       events.push(...r.events);
       if (!p.alive) continue;
       p.nextAt = Math.min(p.nextAt, w.t + Math.max(1, r.minutes));
+      if (r.asks) asks.push(r.asks);
       if (r.free) free.push({ by: p.id, placeId: p.placeId, what: r.free, minutes: r.minutes, ...(move.would_hurt === 'no' && { gentle: true }) });
       for (const t of [...r.traps ?? [], ...loosened(w, p)]) free.push(this.goesOff(w, t));
       if (p.sleeping) await this.brain.reflect(w, p, signal).catch((e) => { if (signal.aborted) throw e; });
     }
-    events.push(...await this.acts(w, free, signal), ...discover(w));
+    events.push(...await this.answers(w, asks, signal), ...await this.acts(w, free, signal), ...discover(w));
     this.setStatus({ thinking: [] });
     return { events };
   }
@@ -218,7 +285,7 @@ export class Sim extends EventEmitter<{ message: [Message] }> {
       const list = (await this.store.between(this.id, t0 === 0 ? -1 : t0, t1));
       const pick = list.length > 130 ? list.filter((e, i) => e.weight > 0 || i % Math.ceil(list.length / 90) === 0).slice(-150) : list;
       const before = chapters.slice(-2).map((c) => `${c.title}: ${c.text}`).join(' ');
-      const c = await askFor(this.id, this.modelUrl, () => this.brain.narrate(w, pick, before, this.closing.signal), this.since);
+      const c = await askFor(this.id, this.modelUrl, () => this.brain.narrate(w, pick, before, this.closing.signal), this.since, names(w));
       this.world.lastChapterAt = Math.max(this.world.lastChapterAt, t1);
       const id = await this.store.addChapter(this.id, step, t0, t1, c);
       this.emit('message', { type: 'chapter', chapter: { ...c, id, step, t0, t1 } });

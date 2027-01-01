@@ -33,6 +33,9 @@ The first visit asks you to choose a password. After that the app opens only wit
 - **Branch.** Step back, branch off and try something else. The original stays as it is.
 - **Step in.** Trigger events, whisper thoughts, add or remove things and people, change inhibitions, relations, needs and rules, free somebody or bring them back to life. Everything you do is marked on the timeline.
 - **Add and lock rooms.** Describe a room in a sentence and choose what it is connected to, and whether it appears now or has always been there. Any room can be locked, with a key that somebody has, that lies or is hidden somewhere, or without one. This works in the draft too.
+- **Families.** People fall in love, marry, have children and raise them, and the children grow up. Say who belongs to whom in the idea or in the draft, or leave it to them.
+- **Skip time.** Time passes at the pace you set and never jumps by itself. If you want to see what has become of everybody, enter a duration, from an hour to 60 years. The world then goes through births, birthdays, illness, deaths and supplies by its rules, and the model tells how people lived.
+- **Life takes its course.** People fall ill, recover, grow old and die. Pregnancies can go wrong, couples part, and children lose their parents and find new ones. Illness that comes by itself can be switched off.
 - **Read.** Every thought, word and act is in the log. Every few hours of world time a chapter sums up what happened.
 - **Export.** The download button saves a whole world as one file, to analyse it or to make a film of it. What is in it: [docs/export.md](docs/export.md).
 - **Run several worlds at once.** They share one model, or a world gets [a model of its own](#several-worlds).
@@ -41,7 +44,7 @@ The stage shows what the texts say: places lie the way they are connected, two s
 
 People decide freely, also for the worst: whether somebody lies, steals, kills or gives up depends on who they are and what they are going through. Each has inhibitions of their own, and whatever they do has consequences for everybody it reaches. The dead stay where they are until somebody moves them, and they decay. Violence is told plainly, sexual acts are never written out, and nobody gets instructions for weapons or poison.
 
-Everybody in a world is an adult. The server enforces this for every person.
+Whoever is under 18 is a child, and children have no part in anything sexual or romantic: not as somebody who does it, not as a victim and not as a witness. Nobody tortures a child either. The server enforces this for every draft, every text you enter and every answer of the model, and there is no switch for it.
 
 ## Login
 
@@ -54,7 +57,7 @@ The server listens on this computer only. If you open it to your network with `H
 Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
 
 ```
-docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.5.0
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.6.0
 ```
 
 Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:

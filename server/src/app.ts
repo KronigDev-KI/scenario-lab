@@ -13,10 +13,20 @@ import { exportName, exportWorld } from './export.ts';
 import { Intervention, intervene } from './god.ts';
 import { LANGUAGES } from './i18n/index.ts';
 import { serverAt } from './llm.ts';
+import { LONGEST } from './jump.ts';
 import * as mind from './mind.ts';
+import { improper } from './minors.ts';
 import { type Message, Sim } from './sim.ts';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.json': 'application/json' };
+
+/** What a draft or a command has wrong, as an error the interface can put into words. */
+const PLAIN = ['minors', 'family', 'duplicate', 'nobody_left'];
+const checked = <T>(schema: z.ZodType<T>, raw: unknown): T => {
+  const r = schema.safeParse(raw); if (r.success) return r.data;
+  for (const code of PLAIN) { const i = r.error.issues.find((x) => x.code === 'custom' && x.message === code); if (i) throw new UserError(code, (i as { params?: Record<string, string> }).params); }
+  throw new UserError('invalid', { detail: r.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
+};
 
 export function createApp(store: Store, dataDir = config.dataDir) {
   const auth = new Auth(dataDir);
@@ -27,7 +37,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       s = (async () => {
         const run = await store.run(id), world = run && await store.stateAt(id, run.step);
         if (!run || !world) throw new UserError('no_run');
-        return new Sim(store, id, world, run.step, mind, await store.modelUrl(id));
+        return new Sim(store, id, world, run.step, undefined, await store.modelUrl(id));
       })();
       s.catch(() => sims.delete(id));
       sims.set(id, s);
@@ -42,9 +52,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
     for await (const c of req) { t += c; if (t.length > 2_000_000) throw new UserError('too_large'); }
     let raw: unknown;
     try { raw = JSON.parse(t || '{}'); } catch { throw new UserError('bad_request'); }
-    const r = schema.safeParse(raw);
-    if (!r.success) throw new UserError('invalid', { detail: r.error.issues.slice(0, 3).map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') });
-    return r.data;
+    return checked(schema, raw);
   };
 
   async function api(req: IncomingMessage, res: ServerResponse, url: URL): Promise<unknown> {
@@ -69,6 +77,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'GET drafts': return store.drafts();
       case 'POST drafts': {
         const b = await body(req, z.object({ idea: z.string().trim().min(3).max(3000), count: z.number().int().min(1).max(20), language: z.enum(LANGUAGES) }));
+        if (improper(b.idea)) throw new UserError('minors');
         const gone = new AbortController();
         res.on('close', () => gone.abort());
         res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
@@ -83,7 +92,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'GET drafts/:id': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); return d; }
       case 'PUT drafts/:id': await store.updateDraft(id, await body(req, DraftSchema)); return { ok: true };
       case 'DELETE drafts/:id': await store.deleteDraft(id); return { ok: true };
-      case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = DraftSchema.parse(d.draft); const run = await store.createRun(draft.title, build(draft), draft.modelUrl); await (await sim(run)).start(); return { id: run }; }
+      case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = checked(DraftSchema, d.draft); const run = await store.createRun(draft.title, build(draft), draft.modelUrl); await (await sim(run)).start(); return { id: run }; }
       case 'GET runs': return (await Promise.all((await store.runs()).map(async (r) => ({ ...r, running: sims.has(r.id) ? (await sim(r.id)).status.running : false }))));
       case 'GET runs/:id': { const s = await sim(id); return { run: { ...await store.run(id), modelUrl: s.modelUrl }, step: s.step, state: await store.stateAt(id, s.step), status: s.status, index: await store.index(id), chapters: await store.chapters(id), marks: await store.marks(id, s.step) }; }
       case 'PATCH runs/:id': { const b = await body(req, z.object({ title: z.string().trim().min(1).max(80).optional(), resume: z.boolean().optional() })); if (b.title) await store.rename(id, b.title); if (b.resume !== undefined) await store.setResume(id, b.resume); return { ok: true }; }
@@ -100,6 +109,7 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       case 'GET runs/:id/events': return store.events(id, { step: num('step') ?? 1e9, before: num('before'), limit: num('limit'), person: url.searchParams.get('person') ?? undefined });
       case 'GET runs/:id/range': { const from = num('from') ?? 0, to = Math.min(num('to') ?? from, from + 60); const [steps, events] = await Promise.all([store.steps(id, from, to), store.stepEvents(id, from, to)]); return { steps, events }; }
       case 'POST runs/:id/play': { const b = await body(req, z.object({ hours: z.number().min(1).max(24 * 90).nullable().optional() })); const s = await sim(id); await s.start(b.hours ? s.world.t + b.hours * 60 : null); return s.status; }
+      case 'POST runs/:id/jump': { const b = await body(req, z.object({ minutes: z.number().int().min(60).max(LONGEST) })); const s = await sim(id); await s.jump(b.minutes); return s.status; }
       case 'POST runs/:id/pause': { const s = await sim(id); await s.pause(); return s.status; }
       case 'POST runs/:id/branch': { const b = await body(req, z.object({ step: z.number().int().min(0), title: z.string().trim().min(1).max(80) })); const n = await store.branch(id, b.step, b.title); if (!n) throw new UserError('no_step'); return { id: n }; }
       case 'POST runs/:id/god': return { ok: true, ...await intervene(await sim(id), await body(req, Intervention)) };

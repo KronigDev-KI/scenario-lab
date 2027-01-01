@@ -4,6 +4,28 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
+### Added
+
+- Families and children. An idea such as "Anna (34) and Tom are married and have a daughter Lena (6)" gives exactly these people, and in the draft you set age, gender, parents, partner and pregnancy yourself.
+- People fall in love, become a couple, get engaged, marry, part and divorce. Whatever takes two is a question to the other one, who decides for themselves, and no answer is a no.
+- Couples can have children. A pregnancy takes nine months, shows, and ends with a birth. The parents name the child. As in life it can also go differently: miscarriages, stillbirths, children who come too early, twins, hard births, people who cannot have children, and children with another father than everybody thinks. Whoever is pregnant can end it.
+- A child that has nobody left can be adopted.
+- Illness comes by itself, more often with age: colds, flu, stomach bugs, pneumonia, broken bones, heart attacks, strokes, cancer, dementia, depression, and what somebody is born with. Some are catching, some pass, some kill, and care helps against many. You can give and take every illness, and switch the whole thing off in the rules.
+- People grow old and die of old age.
+- Children grow up. Babies are looked after by plain rules, from three on a child decides for itself. Every birthday shapes who it is, from its parents and from what it has lived through, and with 18 it is an adult.
+- Parents and others raise children: comfort, praise, teach, play, set limits. The child remembers it.
+- Skip time: under *Step in* you say how long, from one hour to 60 years. Nobody decides anything on their own meanwhile. The rules take care of births, birthdays, illness, deaths and supplies day by day, the dead are buried, and the model tells in parts how people lived. You can stop it at any moment. Time never jumps by itself.
+- Children are small on the stage, babies lie, and a pregnancy can be seen. A person shows their family, and the relations list all families.
+- After a year the clock says "Year 2, day 5".
+
+### Changed
+
+- Not everybody has to be an adult any more. In return there is a fixed limit that no setting, text or model answer switches off: nobody under 18 has a part in anything sexual or romantic, be it as somebody who does it, as a victim or as a witness, and nobody tortures a child. Texts that ask for it are refused.
+- An age under 18 in the idea is kept and no longer raised to 18.
+- Skipped time takes little room on the timeline.
+
 ## [0.5.0] - 2027-01-01
 
 ### Added

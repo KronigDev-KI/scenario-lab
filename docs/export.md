@@ -23,16 +23,25 @@ Each step stands on a line of its own:
 |---|---|
 | `n`, `t`, `day`, `clock` | Number and moment of the step |
 | `events` | Everything that happened, with names: `kind`, `actor`, `target`, `place`, `text` and `weight` from 0 to 3 for how much it matters |
-| `people` | Where everybody is after this step, what they do, their mood, health and needs from 0 to 100. The living have `state` if something holds them back: `bound`, `locked_in` (kept there by somebody, or behind a locked door without a key), `unconscious`, `ill`. The dead have `body`, what one sees and smells of it |
+| `people` | Where everybody is after this step, what they do, their mood, health and needs from 0 to 100. The living have `state` if something holds them back: `bound`, `locked_in` (kept there by somebody, or behind a locked door without a key), `unconscious`, `ill`. `ails` lists everyday illnesses such as `flu` or `cancer`, and `pregnant` is `true` for whoever is. The dead have `body`, what one sees and smells of it |
 | `change` | The exact difference to the state before |
 
 The kinds of events are `speech`, `thought`, `move`, `action`, `item`, `fight`, `death`, `sleep`, `relation` (with `delta`), `world` (a twist of the director), `god` (you stepped in) and `system`. A `god` event says exactly what you changed, also where it was only a number. One that changes a feeling has `target` and `delta` too. In worlds from before version 0.4 that is a `relation` event which stands alone in its step.
+
+Skipped time is one `god` event that says how much was skipped, followed by a step for each part of it. In those steps the `world` event tells how people lived.
 
 In a full state (`start`, `end` and whatever you compute from `change`) these keys are only there when they are needed:
 
 | Where | Key | Content |
 |---|---|---|
 | Person | `limits` | What comes easily to them, what only under pressure, what never |
+| Person | `gender`, `born` | The moment of birth in minutes of world time, negative for everybody who was there from the start. The age follows from it |
+| Person | `parents`, `father`, `raisedBy` | Who counts as their parents, the mother first, who fathered them if that is somebody else, and who else brought them up |
+| Person | `elders` | Who was already an adult around them when they were a child |
+| Person | `partner` | `id`, `as` (`couple`, `engaged` or `married`), `since`, and `child` if they have decided whether they want one. It stays when the other one dies |
+| Person | `pregnant` | `by`, `since`, `due`, `known` once she has noticed, `twins`, and `forced` if it comes from violence |
+| Person | `sterile` | Whether they cannot have children, if somebody has settled it |
+| Person | `ails`, `had` | Everyday illnesses with `what`, `since`, `until` and `harm` per hour, and when they last caught what |
 | Person | `bound`, `locked`, `out`, `carriedBy` | Tied up, the place they are locked in, unconscious until this moment, who carries them |
 | Person | `ill` | Poison, illness and wounds at work: `from`, `until`, `harm` per hour, `cause` |
 | Person | `knows`, `seen` | Which deaths they know of, and when they last saw whom |

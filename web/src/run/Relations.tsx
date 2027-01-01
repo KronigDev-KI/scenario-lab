@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import type { World } from '../../../server/src/world.ts';
 import { useT } from '../i18n/index.tsx';
 import { personColor } from '../colors.ts';
+import { Families } from './Family.tsx';
 
 /** Everybody on a circle, ordered so that people who like each other sit side by side. */
 export function Relations({ w, selected, onPerson }: { w: World; selected: string | null; onPerson: (id: string) => void }) {
@@ -24,5 +25,6 @@ export function Relations({ w, selected, onPerson }: { w: World; selected: strin
     <p className="legend"><i className="pos" />{t.relations.liking} <i className="neg" />{t.relations.dislike}</p>
     <h3>{focus ? t.relations.seenBy(name(focus) ?? '') : t.relations.strongest}</h3>
     {details.length ? <ul className="feelings">{details.map((e) => <li key={e.from + e.to}><b className={e.value < 0 ? 'neg' : 'pos'}>{e.value > 0 ? '+' : '−'}{Math.abs(Math.round(e.value))}</b><span>{!focus && `${name(e.from)} → `}{name(e.to)}<small>{e.note}</small></span></li>)}</ul> : <p className="muted">{t.relations.none}</p>}
+    <Families w={w} onPerson={onPerson} />
   </div>;
 }

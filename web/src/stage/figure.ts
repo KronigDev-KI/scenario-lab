@@ -15,7 +15,14 @@ const PALE: Partial<Record<Decay, [skin: string, cloth: string]>> = { fresh: ['#
 const BONE = '#e9e2cf', CLOTH = '#cbbfa8', EARTH = '#8a6a4c', ROPE = '#c9a466';
 export type Look = { stage: Decay | null; lies: 'open' | 'covered' | 'hidden' | 'buried' | 'water'; skull: boolean; bound: boolean };
 
+/** How tall somebody is next to a grown person. */
+const TALL: [age: number, size: number][] = [[0, 0.44], [1, 0.5], [3, 0.6], [6, 0.7], [10, 0.81], [14, 0.93], [17, 1]];
+const tall = (age: number) => { const i = TALL.findIndex(([a]) => a >= age); if (i < 0) return 1; if (!i) return TALL[0]![1]; const [a, x] = TALL[i - 1]!, [b, y] = TALL[i]!; return x + (y - x) * (age - a) / (b - a); };
+/** What of a person is built once. When it changes, they get a new figure. */
+export const shapeOf = (p: Person) => `${p.gender ?? ''}${p.age > 62 ? 2 : p.age > 58 ? 1 : 0}`;
+
 export class Figure {
+  readonly shape: string; private belly: THREE.Mesh; /** Too small to stand. */ private baby = false;
   readonly group = new THREE.Group(); readonly body = new THREE.Group();
   readonly ring: THREE.Mesh; private arms: THREE.Group[] = []; private legs: THREE.Group[] = []; private head = new THREE.Group(); private shirt: THREE.MeshStandardMaterial; private color: string; private skin: THREE.MeshStandardMaterial; private tone: string;
   private look = ''; private remains: THREE.Group | null = null;
@@ -29,14 +36,16 @@ export class Figure {
     const skin = m(SKIN[own % 5]!), hair = m(p.age > 58 ? '#d5d6d6' : HAIR[(own >>> 4) % 5]!), cloth = m(TROUSERS[(own >>> 7) % 5]!), eye = m('#26201f'); this.skin = skin; this.tone = SKIN[own % 5]!; this.color = clothColor(p.color); this.shirt = m(this.color);
     this.placeId = p.placeId; this.face = Math.sin(p.color * 7) * 1.3; this.phase = p.color * 1.7;
     const add = (to: THREE.Object3D, g: THREE.BufferGeometry, mat: THREE.Material, x = 0, y = 0, z = 0) => { const o = new THREE.Mesh(g, mat); o.position.set(x, y, z); o.castShadow = o.receiveShadow = true; to.add(o); return o; };
+    this.shape = shapeOf(p);
     const torso = add(this.body, capsule(0.135, 0.2), this.shirt, 0, 0.52); torso.scale.set(1.08, 1, 0.82);
+    this.belly = add(this.body, ball(0.13), this.shirt, 0, 0.46, 0.05); this.belly.visible = false;
     for (const s of [-1, 1]) {
       const leg = new THREE.Group(); leg.position.set(s * 0.07, 0.36, 0); add(leg, capsule(0.058, 0.2), cloth, 0, -0.17); add(leg, ball(0.062), eye, 0, -0.305, 0.03).scale.set(1, 0.7, 1.5); this.legs.push(leg);
       const arm = new THREE.Group(); arm.position.set(s * 0.165, 0.65, 0); arm.rotation.z = s * 0.16; add(arm, capsule(0.043, 0.17), this.shirt, 0, -0.1); add(arm, ball(0.045), skin, 0, -0.25); this.arms.push(arm);
       this.body.add(leg, arm); add(this.head, ball(0.016), eye, s * 0.05, 0.02, 0.128);
     }
     add(this.head, ball(0.14), skin); this.head.position.y = 0.88;
-    const style = p.age > 62 && own % 3 === 0 ? 4 : (own >>> 10) % 4, cap = geo('cap', () => new THREE.SphereGeometry(0.153, 20, 12, 0, Math.PI * 2, 0, 1.55));
+    const style = p.age > 62 && own % 3 === 0 && p.gender !== 'woman' ? 4 : p.gender === 'woman' ? 1 + (own >>> 10) % 3 : p.gender === 'man' ? ((own >>> 10) % 4 ? 0 : 3) : (own >>> 10) % 4, cap = geo('cap', () => new THREE.SphereGeometry(0.153, 20, 12, 0, Math.PI * 2, 0, 1.55));
     if (style < 4) add(this.head, cap, hair, 0, 0.012, -0.014).rotation.x = -0.32;
     if (style === 1) add(this.head, capsule(0.09, 0.12), hair, 0, -0.07, -0.085).scale.set(1.3, 1, 0.6);
     if (style === 2) add(this.head, ball(0.065), hair, 0, 0.13, -0.1);
@@ -46,6 +55,13 @@ export class Figure {
     this.ring = new THREE.Mesh(geo('ring', () => new THREE.RingGeometry(0.33, 0.4, 44)), new THREE.MeshBasicMaterial({ color: '#ffb52e', transparent: true, depthWrite: false })); this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.03; this.ring.visible = false;
     this.group.add(this.body, this.ring);
   }
+  /** Children grow, with a head that is large at first, and from the fifth month on a pregnancy shows. */
+  grow(age: number, month: number) {
+    this.group.scale.setScalar(tall(age)); this.head.scale.setScalar(1 + 0.42 * Math.max(0, 1 - age / 14)); this.baby = age < 1;
+    this.belly.visible = month >= 5; if (this.belly.visible) this.belly.scale.setScalar(0.8 + (month - 5) * 0.12);
+  }
+  /** How much smaller than a grown person. */
+  get size() { return this.group.scale.y; }
   /** Shows what has become of somebody: pale, decayed, bones, covered, buried. Everybody lies the same way, so the rest is laid out once. */
   show(l: Look) {
     const key = JSON.stringify(l); if (key === this.look) return; this.look = key;
@@ -84,7 +100,7 @@ export class Figure {
     g.y = height(g.x, g.z);
     // Held crosswise in front, at the height of the arms.
     if (this.carrier) { const c = this.carrier.group.position, f = this.carrier.face; g.set(c.x + Math.sin(f) * 0.32, c.y + 0.5, c.z + Math.cos(f) * 0.32 + 0.62); moving = this.carrier.path.length > 0; }
-    const lie = (!this.alive || this.sleeping || this.carrier) && !(moving && !this.carrier) ? 1 : 0, talking = this.talkUntil > performance.now() && !lie, k = (x: number) => Math.min(1, dt * x);
+    const lie = (!this.alive || this.sleeping || this.carrier || this.baby) && !(moving && !this.carrier) ? 1 : 0, talking = this.talkUntil > performance.now() && !lie, k = (x: number) => Math.min(1, dt * x);
     this.phase += dt * (moving ? 10 : 1.7);
     const turn = ((this.face - b.rotation.y + Math.PI * 3) % (Math.PI * 2)) - Math.PI, tilt = -lie * Math.PI * 0.5 - b.rotation.x;
     b.rotation.y += turn * k(9); b.rotation.x += tilt * k(6);

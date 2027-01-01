@@ -40,7 +40,7 @@ export const api = {
   saveDraft: (id: number, d: DraftInput) => call('PUT', `drafts/${id}`, d), deleteDraft: (id: number) => call('DELETE', `drafts/${id}`),
   startDraft: (id: number) => call<{ id: number }>('POST', `drafts/${id}/start`),
   deleteRun: (id: number) => call('DELETE', `runs/${id}`), rename: (id: number, title: string) => call('PATCH', `runs/${id}`, { title }), setResume: (id: number, resume: boolean) => call('PATCH', `runs/${id}`, { resume }),
-  play: (id: number, hours: number | null = null) => call<Status>('POST', `runs/${id}/play`, { hours }), pause: (id: number) => call<Status>('POST', `runs/${id}/pause`),
+  play: (id: number, hours: number | null = null) => call<Status>('POST', `runs/${id}/play`, { hours }), pause: (id: number) => call<Status>('POST', `runs/${id}/pause`), jump: (id: number, minutes: number) => call<Status>('POST', `runs/${id}/jump`, { minutes }),
   setModel: (id: number, url: string | null) => call('PUT', `runs/${id}/model`, { url }), exportUrl: (id: number) => `/api/runs/${id}/export`,
   branch: (id: number, step: number, title: string) => call<{ id: number }>('POST', `runs/${id}/branch`, { step, title }),
   god: (id: number, a: Intervention) => call<Reply>('POST', `runs/${id}/god`, a),
