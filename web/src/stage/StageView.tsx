@@ -1,15 +1,16 @@
 import { Lock } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { StoredEvent } from '../../../server/src/db.ts';
+import { enters } from '../../../server/src/words.ts';
 import type { World } from '../../../server/src/world.ts';
 import { personColor } from '../colors.ts';
 import { useT } from '../i18n/index.tsx';
-import { Stage } from './Stage.ts';
+import { type Door, Stage } from './Stage.ts';
 
 type Bubble = { id: number; actor: string; text: string; kind: string; until: number };
-type Props = { world: World; events?: StoredEvent[]; selected?: string | null; onSelect?: (id: string | null) => void; thinking?: string[]; interactive?: boolean; labels?: boolean; inset?: number; top?: number };
+type Props = { world: World; events?: StoredEvent[]; selected?: string | null; onSelect?: (id: string | null) => void; thinking?: string[]; interactive?: boolean; labels?: boolean; inset?: number; top?: number; /** Somebody wants to open or close a door, or the doors of a room by its name. */ onDoor?: (d: Door, at: { x: number; y: number }) => void };
 
-export function StageView({ world, events = [], selected = null, onSelect, thinking = [], interactive = true, labels = true, inset = 24, top = 20 }: Props) {
+export function StageView({ world, events = [], selected = null, onSelect, thinking = [], interactive = true, labels = true, inset = 24, top = 20, onDoor }: Props) {
   const t = useT();
   const host = useRef<HTMLDivElement>(null), stage = useRef<Stage | null>(null), tags = useRef(new Map<string, HTMLElement>());
   const [bubbles, setBubbles] = useState<Bubble[]>([]), [failed, setFailed] = useState(false);
@@ -40,6 +41,7 @@ export function StageView({ world, events = [], selected = null, onSelect, think
     return () => { s.destroy(); stage.current = null; };
   }, [interactive, inset, top]);
 
+  useEffect(() => { const s = stage.current; if (s) { s.onDoor = onDoor ?? null; s.doorHint = t.lock.hint; } }, [onDoor, t, interactive, inset, top]);
   useEffect(() => { stage.current?.update(world); }, [world, interactive, inset, top]);
   useEffect(() => { if (stage.current) { stage.current.selected = selected; if (selected) stage.current.lookAt(selected); } }, [selected]);
 
@@ -52,6 +54,7 @@ export function StageView({ world, events = [], selected = null, onSelect, think
     if (fresh.length > 60) return;
     const now = Date.now();
     for (const e of fresh) if ((e.kind === 'speech' || e.kind === 'fight') && e.actorId) stage.current?.approach(e.actorId, e.targetId);
+    for (const e of fresh) { const p = e.kind === 'action' && e.actorId ? world.people.find((x) => x.id === e.actorId) : undefined; if (p && p.placeId === e.placeId) { const trip = enters(e.text, world.places.filter((o) => o.id !== p.placeId).map((o) => o.name)).at(-1); if (trip) stage.current?.visit(p.id, trip.name); } }
     const say = fresh.filter((e) => (e.kind === 'speech' || e.kind === 'fight') && e.actorId).map((e) => ({ id: e.id, actor: e.actorId!, text: e.text, kind: e.quiet ? 'quiet' : e.kind, until: now + 2600 + Math.min(6000, e.text.length * 45) }));
     if (say.length) setBubbles((b) => [...b.filter((x) => x.until > now && !say.some((y) => y.actor === x.actor)), ...say.filter((x, i) => !say.slice(i + 1).some((y) => y.actor === x.actor))].slice(-4));
   }, [events]);
@@ -62,7 +65,7 @@ export function StageView({ world, events = [], selected = null, onSelect, think
     <div className="stage" ref={host}>
       {failed && <p className="stage-off">{t.stage.noWebgl}</p>}
       {labels && !failed && <div className="tags">
-        {world.places.map((p) => <span key={p.id} ref={tag(p.id)} className="tag"><i className="place-name" title={p.locked ? t.lock.locked : undefined}>{p.locked && <Lock size={12} aria-label={t.lock.locked} />}{p.name}</i></span>)}
+        {world.places.map((p) => <span key={p.id} ref={tag(p.id)} className="tag">{onDoor ? <button type="button" className="place-name" title={p.locked ? t.lock.locked : t.lock.hint} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(), h = host.current!.getBoundingClientRect(); onDoor({ places: [p.id] }, { x: r.left + r.width / 2 - h.left, y: r.bottom - h.top }); }}>{p.locked && <Lock size={12} aria-label={t.lock.locked} />}{p.name}</button> : <i className="place-name" title={p.locked ? t.lock.locked : undefined}>{p.locked && <Lock size={12} aria-label={t.lock.locked} />}{p.name}</i>}</span>)}
         {world.people.map((p) => { const b = bubbles.find((x) => x.actor === p.id); return (
           <span key={p.id} ref={tag(p.id)} className="tag" style={{ '--c': personColor(p.color), zIndex: b ? 5 : p.id === selected ? 4 : 2 } as React.CSSProperties}>
             {b && <q key={b.id} className={`bubble ${b.kind}`}>{b.kind === 'fight' ? t.stage.attacks : b.text.length > 150 ? `${b.text.slice(0, 147)} …` : b.text}</q>}

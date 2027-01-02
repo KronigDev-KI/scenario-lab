@@ -33,7 +33,7 @@ export const de = {
   },
 
   editor: {
-    loading: 'Entwurf wird geladen …', title: 'Titel', setting: 'Umgebung', saved: 'Gespeichert', saving: 'Speichert …', start: 'Leben lassen', starting: 'Startet …', incomplete: 'Eine Angabe fehlt oder ist ungültig',
+    loading: 'Entwurf wird geladen …', title: 'Titel', setting: 'Umgebung', saved: 'Gespeichert', saving: 'Speichert …', translating: 'Wird übersetzt …', start: 'Leben lassen', starting: 'Startet …', incomplete: 'Eine Angabe fehlt oder ist ungültig',
     premise: 'Ausgangslage', tone: 'Stimmung', begins: 'Beginn', language: 'Sprache der Figuren', people: 'Personen', unnamed: 'Ohne Namen', name: 'Name', age: 'Alter', role: 'Rolle', character: 'Wesen', voice: 'So spricht die Person', goal: 'Ziel', limits: 'Hemmungen: was leichtfällt, was nur unter Druck, was nie', secret: 'Geheimnis', startsHere: 'Beginnt hier', removePerson: 'Entfernen', addPerson: 'Person hinzufügen', newPerson: 'Neu', newRole: 'unbekannt',
     places: 'Orte', placeName: 'Name des Orts', ground: 'Boden', size: 'Größe', sizes: ['Klein', 'Mittel', 'Groß'], indoor: 'Innenraum', description: 'Beschreibung', addProp: '+ Einrichtung', addPropLabel: 'Einrichtung hinzufügen', ways: 'Wege nach', addPlace: 'Ort hinzufügen', newPlace: 'Neuer Ort',
     things: 'Dinge', kind: 'Art', amount: 'Menge', place: 'Ort', hidden: 'Versteckt', addThing: 'Ding hinzufügen', newThing: 'Neues Ding',
@@ -73,6 +73,7 @@ export const de = {
   lock: {
     label: 'Zugang', open: 'Offen', locked: 'Abgeschlossen', key: 'Schlüssel', none: 'Es gibt keinen Schlüssel', person: 'Schlüssel hat', place: 'Schlüssel liegt hier', hidden: 'Schlüssel ist hier versteckt', save: 'Übernehmen',
     noneHelp: 'Hinein und hinaus kommt nur, wer die Tür aufbricht.', keyStays: 'Der Schlüssel bleibt, wo er ist.', nowLocked: (n: string) => `Abgeschlossen: ${n}`, nowOpen: (n: string) => `Offen: ${n}`,
+    door: 'Tür', unlock: 'Aufschließen', unlockOne: (n: string) => `${n} aufschließen`, lockOne: (n: string) => `${n} abschließen`, hint: 'Tür auf- oder zuschließen', all: 'Abgeschlossen sind dann alle Türen dieses Raums. Den Schlüssel legst du unter „Räume abschließen“ fest.', wayOut: 'Hinter dieser Tür liegt noch kein Raum. Unter „Raum hinzufügen“ kannst du einen anlegen.',
   },
   room: {
     title: 'Raum hinzufügen', locks: 'Räume abschließen', text: 'Beschreibung des neuen Raums', placeholder: 'Was für ein Raum? z. B. Ein kleiner Weinkeller mit alten Fässern', next: 'Verbunden mit', how: 'Wie kommt er in die Welt?', now: 'Entsteht jetzt', always: 'War schon immer da',

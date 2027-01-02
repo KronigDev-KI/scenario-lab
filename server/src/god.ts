@@ -11,6 +11,7 @@ import { SIDES } from './map.ts';
 import { addPlace, happen, inventPlace, MOST_PLACES } from './mind.ts';
 import { grown, improper, improperOfChild, minors } from './minors.ts';
 import type { Sim } from './sim.ts';
+import { mine } from './words.ts';
 import { addPerson, BONDS, GROUNDS, ITEM_KINDS, living, PACES, type Person, type Place, type WorldEvent, clamp, hurt, newId, person, place, present, relate, remember } from './world.ts';
 
 const s = (max: number) => z.string().trim().min(1).max(max);
@@ -75,7 +76,7 @@ export const intervene = (sim: Sim, a: Intervention) => sim.change<Reply>(async 
   const awake = (p: ReturnType<typeof need>) => { if (p.alive && rouse(w, p)) p.nextAt = Math.min(p.nextAt, w.t + 1); };
   switch (a.type) {
     case 'event': events.push(...await happen(w, a.text, 'god', signal)); break;
-    case 'whisper': { const p = need(a.person); decent([p], a.text); if (!p.alive) throw new UserError('is_dead', { name: p.name }); remember(p, w.t, mem.whisper(a.text), 5); awake(p); note(e.whispered(p.name, a.text), p.id, p.placeId, 2); break; }
+    case 'whisper': { const p = need(a.person); decent([p], a.text); if (!p.alive) throw new UserError('is_dead', { name: p.name }); const own = mine(a.text, p, w.language); p.urge = { text: own, t: w.t }; p.plan = own.slice(0, 220); delete p.rut; remember(p, w.t, mem.whisper(own), 5); awake(p); note(e.whispered(p.name, a.text), p.id, p.placeId, 2); break; }
     case 'memory': { const p = need(a.person); decent([p], a.text); remember(p, w.t, a.text, 4); note(e.newMemory(p.name, a.text), p.id, p.placeId); break; }
     case 'forget': { const p = need(a.person); p.memories = p.memories.filter((m) => !(m.t === a.t && m.text === a.text)); note(e.forgets(p.name, a.text), p.id, p.placeId); break; }
     case 'person': {

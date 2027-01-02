@@ -111,6 +111,10 @@ export function castOf(idea: string): Cast {
   return { total: all ? Math.min(all, MOST) : null, men, women };
 }
 
+const CALLED = /(?<!\p{L})(\p{L}*(?:frau|mädchen|tochter|schwester|mutter|witwe|ärztin|woman|girl|daughter|sister|mother|widow)|\p{L}*(?:mann|junge|sohn|bruder|vater|witwer|man|boy|son|brother|father|widower))(?:,?\s+(?:namens|named|called|heißt|mit (?:dem )?Namen|(?:who|that) is called|is (?:called|named)))\s+(\p{Lu}\p{Ll}+)/giu, HERS = /(?:frau|mädchen|tochter|schwester|mutter|witwe|ärztin|woman|girl|daughter|sister|mother|widow)$/iu;
+/** Whoever the idea introduces in so many words: "a young woman called Lena". The model now and then overlooks even them, and then everybody looks for somebody who is not there. */
+export const introduced = (idea: string): { name: string; gender: Gender }[] => [...idea.matchAll(CALLED)].filter((m) => /^\p{Lu}/u.test(m[2]!)).map((m) => ({ name: m[2]!, gender: HERS.test(m[1]!) ? 'woman' : 'man' }));
+
 /** Gives the names an idea mentions to the people it is about. Whoever has a name comes first, so a small number leaves out strangers and not them. */
 export function withNames(cast: (Gender | null)[], names: { name: string; gender: Gender }[]): { gender: Gender | null; name: string | null }[] {
   const all = cast.map((gender) => ({ gender, name: null as string | null }));

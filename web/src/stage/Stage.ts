@@ -42,6 +42,8 @@ const glow = () => { if (halo) return halo; const c = document.createElement('ca
 export type Anchor = { id: string; x: number; y: number; visible: boolean };
 /** A place offers several spots for its name, all on its own floor, the best one first. */
 export type PlaceAnchor = Anchor & { spots: { x: number; y: number }[] };
+/** A door in the picture: the places it belongs to. One that leads out of the world belongs to a single place. */
+export type Door = { places: string[]; out?: boolean };
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const VIEW = new THREE.Vector3(0.46, 0.74, 0.62).normalize(), LAMPS = 8, HIGH = 1.45, LOW = 0.16;
 
@@ -55,6 +57,7 @@ export class Stage {
   private set = new THREE.Group(); private goods = new THREE.Group(); private land: Land | null = null;
   private lamps: THREE.PointLight[] = []; private halos: { sprite: THREE.Sprite; fire: boolean }[] = []; private fires: number[] = [];
   private figures = new Map<string, Figure>(); private spots = new Map<string, THREE.Vector3[]>(); private beds = new Map<string, Placed[]>();
+  private doors: (Door & { at: THREE.Vector3 })[] = [];
   private world: World | null = null;
   private setKey = ''; private goodsKey = '';
   private frame = 0; private last = 0; private drawn = 0; private hour = 12; private shownHour = -1; private first = true;
@@ -68,6 +71,8 @@ export class Stage {
   /** The same at the upper edge. */
   top = 20;
   onPick: (id: string | null) => void = () => {};
+  /** Set where doors can be opened and closed. */
+  onDoor: ((d: Door, at: { x: number; y: number }) => void) | null = null; doorHint = '';
 
   constructor(host: HTMLElement, onAnchors: (people: Anchor[], places: PlaceAnchor[]) => void, interactive = true) {
     this.host = host; this.onAnchors = onAnchors;
@@ -87,6 +92,7 @@ export class Stage {
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
     el.addEventListener('pointerup', (e) => { if (interactive && Math.hypot(e.clientX - down[0], e.clientY - down[1]) < 5) this.pick(e); });
+    el.addEventListener('pointermove', (e) => { if (!interactive || e.buttons) return; const { person, door } = this.under(e); el.style.cursor = person || door ? 'pointer' : ''; el.title = door ? this.doorHint : ''; });
     this.observer = new ResizeObserver(() => this.resize()); this.observer.observe(host);
     this.watch = new IntersectionObserver(([e]) => { this.seen = !!e?.isIntersecting; }); this.watch.observe(host);
     this.resize();
@@ -123,12 +129,16 @@ export class Stage {
     this.controls.minDistance = 5; this.controls.maxDistance = d * 1.8; this.camera.far = d * 4 + 300; this.camera.updateProjectionMatrix();
   }
 
-  private pick(e: PointerEvent) {
-    const r = this.renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    let best: string | null = null, near = 34;
-    for (const [id, f] of this.figures) { const p = this.project(f.group.position, 0.55 * f.size); const d = Math.hypot(p.x - x, p.y - y); if (d < near) { near = d; best = id; } }
-    this.onPick(best);
+  /** The figure or the door under the pointer. A figure comes first, unless the door is clearly closer. */
+  private under(e: PointerEvent) {
+    const r = this.renderer.domElement.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, off = (p: { x: number; y: number }) => Math.hypot(p.x - x, p.y - y);
+    let person: string | null = null, near = 34, door: (typeof this.doors)[number] | null = null, close = 26;
+    for (const [id, f] of this.figures) { const d = off(this.project(f.group.position, 0.55 * f.size)); if (d < near) { near = d; person = id; } }
+    if (this.onDoor) for (const o of this.doors) { const d = Math.min(off(this.project(o.at, 0.15)), off(this.project(o.at, 0.5)), off(this.project(o.at, 0.9))); if (d < close) { close = d; door = o; } }
+    if (person && door) { if (close < 14 && near > close + 10) person = null; else door = null; }
+    return { person, door, x, y };
   }
+  private pick(e: PointerEvent) { const { person, door, x, y } = this.under(e); if (door) this.onDoor?.({ places: door.places, ...(door.out && { out: true }) }, { x, y }); else this.onPick(person); }
   lookAt(id: string) { const f = this.figures.get(id); if (f) { this.focus = f.group.position; this.zoom = 19; } }
 
   private origin = new THREE.Vector3();
@@ -155,9 +165,11 @@ export class Stage {
     this.radius = Math.max(4, Math.hypot(...land.half));
     const things = new THREE.Group(), lights: { at: THREE.Vector3; fire: boolean; own: boolean }[] = [];
     this.spots.clear(); this.beds.clear();
+    this.doors = w.places.flatMap((p, i) => w.places.slice(i + 1).filter((o) => (p.indoor || o.indoor) && (p.exits.includes(o.id) || o.exits.includes(p.id))).map((o) => { const [[ax, az], [bx, bz]] = gates(p, o), [x, z] = !p.indoor ? [bx, bz] : !o.indoor ? [ax, az] : [(ax + bx) / 2, (az + bz) / 2]; return { places: [p.id, o.id], at: new THREE.Vector3(x - this.origin.x, 0, z - this.origin.z) }; }));
     const wet = (x: number, z: number) => land.wet(x - this.origin.x, z - this.origin.z);
     for (const p of w.places) {
       const placed = arrange(p, w.places, p.indoor ? () => false : wet); this.beds.set(p.id, placed.filter((s) => s.name === 'bed'));
+      if (p.indoor) for (const s of placed) if (s.name === 'door') this.doors.push({ places: [p.id], out: true, at: this.at(p, s.x, s.z) });
       if (p.indoor) this.house(p, w.places, placed.filter((s) => s.name === 'door' || s.name === 'window'), things);
       for (const s of placed) {
         const pos = this.at(p, s.x, s.z), kind = s.name === 'tree' ? { sea: 'palm', snow: 'snowpine', forest: 'pine' }[land.setting as string] ?? 'tree' : s.name, g = prop(kind);
@@ -272,6 +284,13 @@ export class Stage {
       const [a, b] = gates(from, w.places.find((x) => x.id === p.placeId)!); f.path = [new THREE.Vector3(a[0] - this.origin.x, 0, a[1] - this.origin.z), new THREE.Vector3(b[0] - this.origin.x, 0, b[1] - this.origin.z), goal];
     } else if (old.distanceToSquared(goal) > 0.01) f.path = [goal];
     if (f.slot >= 100) f.face = this.beds.get(p.placeId)![f.slot - 100]!.turn;
+  }
+
+  /** Somebody looks into the room next door and comes back, as the text has just said. */
+  visit(who: string, name: string) {
+    const f = this.figures.get(who), w = this.world, here = w?.places.find((p) => p.id === f?.placeId), to = w?.places.find((p) => p.name === name); if (!f || !here || !to || !here.exits.includes(to.id) || f.path.length || f.slot >= 100 || f.carrier || !f.alive) return;
+    const [a, b] = gates(here, to).map(([x, z]) => new THREE.Vector3(x - this.origin.x, 0, z - this.origin.z)) as [THREE.Vector3, THREE.Vector3], all = this.spots.get(to.id) ?? [], stand = all[Math.max(0, f.slot) % Math.max(1, all.length)]?.clone() ?? this.at(to, to.w / 2, to.h / 2);
+    f.path = [a, b, stand, b.clone(), a.clone(), f.goal.clone()]; this.busyUntil = performance.now() + 400;
   }
 
   /** Two people who talk or fight step up to each other. */

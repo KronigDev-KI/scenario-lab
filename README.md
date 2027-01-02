@@ -32,7 +32,7 @@ The first visit asks you to choose a password. After that the app opens only wit
 - **Jump anywhere.** Drag the timeline. The stage, the people and the log show that exact moment.
 - **Branch.** Step back, branch off and try something else. The original stays as it is.
 - **Step in.** Trigger events, whisper thoughts, add or remove things and people, change inhibitions, relations, needs and rules, free somebody or bring them back to life. Everything you do is marked on the timeline.
-- **Add and lock rooms.** Describe a room in a sentence and choose what it is connected to, and whether it appears now or has always been there. Any room can be locked, with a key that somebody has, that lies or is hidden somewhere, or without one. This works in the draft too.
+- **Add and lock rooms.** Describe a room in a sentence and choose what it is connected to, and whether it appears now or has always been there. Any room can be locked, with a key that somebody has, that lies or is hidden somewhere, or without one. This works in the draft too. In a living world a click on a door, or on the name of a room, locks and unlocks it.
 - **Families.** People fall in love, marry, have children and raise them, and the children grow up. Say who belongs to whom in the idea or in the draft, or leave it to them.
 - **Skip time.** Time passes at the pace you set and never jumps by itself. If you want to see what has become of everybody, enter a duration, from an hour to 60 years. The world then goes through births, birthdays, illness, deaths and supplies by its rules, and the model tells how people lived.
 - **Life takes its course.** People fall ill, recover, grow old and die. Pregnancies can go wrong, couples part, and children lose their parents and find new ones. Illness that comes by itself can be switched off.
@@ -57,7 +57,7 @@ The server listens on this computer only. If you open it to your network with `H
 Every version is also an image, `ghcr.io/kronigdev-ki/scenario-lab`. It holds the lab only, the model still runs somewhere else:
 
 ```
-docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.6.1
+docker run -d --name scenario-lab -p 127.0.0.1:7300:7300 -v scenario-lab:/data -e LLM_URL=http://<model server>:8080 ghcr.io/kronigdev-ki/scenario-lab:0.7.0
 ```
 
 Worlds and the password are kept in `/data`. Nobody sits at the computer of a container, so the first password is chosen from inside it:
@@ -70,7 +70,7 @@ In Podkiln, make a template from the image with port 7300 as a web page. Give it
 
 ## Languages
 
-The interface and the worlds each come in German and English, chosen separately. The language of a world is set in its draft and cannot change once it lives.
+The interface and the worlds each come in German and English, chosen separately. A new world takes the language of its idea. In the draft you can choose another one, and everything written there is translated. Once the world lives it stays as it is.
 
 | Where | What |
 |---|---|

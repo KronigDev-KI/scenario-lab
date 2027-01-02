@@ -38,6 +38,7 @@ export const api = {
   runs: () => call<RunInfo[]>('GET', 'runs'), run: (id: number) => call<RunDetail>('GET', `runs/${id}`),
   drafts: () => call<DraftInfo[]>('GET', 'drafts'), draft: (id: number) => call<{ id: number; idea: string; draft: DraftInput }>('GET', `drafts/${id}`),
   saveDraft: (id: number, d: DraftInput) => call('PUT', `drafts/${id}`, d), deleteDraft: (id: number) => call('DELETE', `drafts/${id}`),
+  translateDraft: (id: number, language: Language) => call<{ draft: DraftInput }>('POST', `drafts/${id}/translate`, { language }),
   startDraft: (id: number) => call<{ id: number }>('POST', `drafts/${id}/start`),
   deleteRun: (id: number) => call('DELETE', `runs/${id}`), rename: (id: number, title: string) => call('PATCH', `runs/${id}`, { title }), setResume: (id: number, resume: boolean) => call('PATCH', `runs/${id}`, { resume }),
   play: (id: number, hours: number | null = null) => call<Status>('POST', `runs/${id}/play`, { hours }), pause: (id: number) => call<Status>('POST', `runs/${id}/pause`), jump: (id: number, minutes: number) => call<Status>('POST', `runs/${id}/jump`, { minutes }),

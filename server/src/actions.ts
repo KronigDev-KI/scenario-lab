@@ -5,10 +5,12 @@ import { type Texts, texts } from './i18n/index.ts';
 import { speech, text, type Schema } from './llm.ts';
 import { doorsOf, setDoor, ways } from './doors.ts';
 import { barred, grown, improperOfChild, LOVES } from './minors.ts';
-import { type Item, living, MOVES, type MoveId, type Person, type Place, type Trap, type World, type WorldEvent, clamp, hurt, itemsOf, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
+import { echoes, headsFor, namedIn, seriousIn } from './words.ts';
+import { DAY, type Item, living, MOVES, type MoveId, type Person, type Place, type Trap, type World, type WorldEvent, clamp, hurt, itemsOf, place, present, random, relate, remember, transfer, useUp, visibleItems } from './world.ts';
 
 export type Move = { sure?: 'no' | 'yes';
   /** What holds them back and whether they would hurt somebody now, settled before anything else. */ limit?: string; would_hurt?: 'yes' | 'no'; /** Settled before the choice of a weapon. */ would_kill?: 'yes' | 'no'; thought: string; action: string; words?: string; to?: string; quiet?: boolean; place?: string; item?: string; amount?: number; who?: string; with?: string; what?: string; minutes?: number;
+  /** What they do now for the thought that was put into their head, and whether that is over. */ urge_step?: string; urge_done?: 'yes' | 'no';
   /** No child is to come of it. */ prevent?: boolean; /** One of the ways to bring up a child. */ how?: string; /** Small children who are taken along. */ along?: string[];
   feelings?: { who: string; change: number; reason: string }[]; plan?: string; mood?: string;
 };
@@ -21,6 +23,26 @@ const beat = (w: World) => ({ detailed: 1, normal: 2, fast: 20 })[w.rules.pace];
 const count = (n: number, name: string) => (n > 1 ? `${n}× ${name}` : name);
 
 export const others = (w: World, p: Person) => present(w, p.placeId).filter((o) => o.id !== p.id);
+/** They know where these people are now. */
+const meets = (p: Person, all: Person[], at: string) => { for (const o of all) (p.met ??= {})[o.id] = at; };
+/** Where they last knew somebody to be. Whoever they do not see is not here any more. */
+export const lastAt = (w: World, p: Person, o: Person) => (p.met?.[o.id] && p.met[o.id] !== p.placeId ? place(w, p.met[o.id]!) : undefined);
+/** The next room on the way to a place. */
+function toward(w: World, p: Person, to: Place): Place | undefined {
+  const from = place(w, p.placeId)!, line = ways(w, from, p), first = new Map(line.map((o) => [o, o]));
+  for (const x of line) { if (x === to) return first.get(x); for (const o of x.exits.map((id) => place(w, id))) if (o && o !== from && !first.has(o)) { first.set(o, first.get(x)!); line.push(o); } }
+  return undefined;
+}
+const HOSTILE = /schlag|prügel|angreif|verletz|wehtun|stech|(?<!\p{L})(?:hurt|attack|beat|stab|hit)/iu, GUARDS = /schütz|rett|helf|hilf|protect|save|help|(?<!\p{L})(?:nicht|nie|kein\p{L}*|not|never|no)(?!\p{L})/iu;
+/** Only people who are here can be attacked, and the form takes one of them even if the thought is about somebody else. Whoever is after somebody who is not here goes to look for them. */
+function hunts(w: World, p: Person, m: Move): Move {
+  const will = [urgeOf(w, p)?.text, p.goal].find((s) => s && (seriousIn(s).length || HOSTILE.test(s)) && !GUARDS.test(s)); if (!will) return m;
+  const all = w.people.filter((o) => o !== p).map((o) => o.name), prey = namedIn(will, all), said = namedIn(`${m.urge_step ?? ''} ${m.thought}`, all), here = others(w, p).map((o) => o.name);
+  if (prey.includes(m.who ?? '') || said.some((n) => here.includes(n))) return m;
+  const o = w.people.find((x) => prey.includes(x.name) && said.includes(x.name)); if (!o) return m;
+  const { who: _, with: __, would_kill: ___, ...rest } = m, at = lastAt(w, p, o), next = ways(w, place(w, p.placeId)!, p), to = aware(w, p)[o.id] === true || p.bound || lockedIn(p) ? undefined : (at && toward(w, p, at)) ?? next[Math.floor(random(w) * next.length)];
+  return to ? { ...rest, action: 'go', place: to.name } : { ...rest, action: 'wait', minutes: minStay(w) };
+}
 /** Whoever can lend a hand here. */
 const able = (w: World, p: Person) => others(w, p).filter((o) => !o.sleeping && !o.bound && !burden(w, o));
 /** What this person calls somebody dead or alive. */
@@ -31,6 +53,12 @@ const plainly = (w: World, x: Person) => (x.alive ? x.name : texts(w.language).b
 const loads = (w: World, p: Person) => [...visibleDead(w, p.placeId, p), ...others(w, p).filter((o) => helpless(w, o))].filter((x) => !x.carriedBy?.includes(p.id) && liftable(w, x, [...holders(w, x), p, ...able(w, p)]));
 /** Food and drink this person would not touch without a decision of their own. Nobody is ever driven to human flesh, known or not. */
 const harmless = (p: Person) => (i: Item) => !human(i) && !spoiled(i) && !i.taint?.knows.includes(p.id);
+
+/** The thought somebody was given, as long as it is still to be done. After a day it has faded. */
+export const urgeOf = (w: World, p: Person) => (p.urge && w.t - p.urge.t < DAY ? p.urge : undefined);
+/** Where a search makes sense: here and next door, but for some hours not where they have just found nothing. */
+const REST = 240;
+const searchable = (w: World, p: Person, next: Place[]) => [place(w, p.placeId), ...next].filter((o): o is Place => !!o && w.t - (p.searched?.[o.id] ?? -Infinity) >= REST);
 
 export const canTalk = (w: World, p: Person) => others(w, p).length > 0 && (place(w, p.placeId)?.quietUntil ?? 0) <= w.t;
 
@@ -54,7 +82,7 @@ export function legalMoves(w: World, p: Person, mute = false): Schema {
   // Whoever is tied up cannot use their hands, except for what somebody put into them. Whoever carries a body has none free.
   const load = burden(w, p), free = !p.bound && !load;
   const own = load ? [] : itemsOf(w, p.id), seen = free ? visibleItems(w, p) : [];
-  const lo = minStay(w);
+  const lo = minStay(w), urge = urgeOf(w, p), most = (n: number) => (urge ? Math.max(lo, 15) : n); // A thought that will not let go of them leaves no time for long things.
   const talk = !mute && canTalk(w, p);
   // Left to itself the model never mentions a feeling. After something happened with somebody here, it has to.
   const lately = p.memories.slice(-8), moved = near.filter((o) => lately.some((m) => m.text.includes(o.name)));
@@ -76,7 +104,8 @@ export function legalMoves(w: World, p: Person, mute = false): Schema {
   if (food.length && p.needs.hunger > 12) options.push(['eat', { item: one(food.map(label)) }]);
   if (drink.length && p.needs.thirst > 8) options.push(['drink', { item: one(drink.map(label)) }]);
   if (p.needs.fatigue > 35) options.push(['sleep', { minutes: whole(30, p.needs.fatigue > 65 ? 540 : 150) }]);
-  if (free) options.push(['search', { minutes: whole(lo, 90) }]);
+  const unsearched = free ? searchable(w, p, next) : [];
+  if (unsearched.length) options.push(['search', { place: one(unsearched.map((o) => o.name)), minutes: whole(lo, most(90)) }]);
   if (near.length && free) {
     // Children hit with their hands.
     const arms = p.age < 14 ? [] : own.filter((i) => i.kind === 'weapon' || i.kind === 'tool').map(label);
@@ -99,7 +128,7 @@ export function legalMoves(w: World, p: Person, mute = false): Schema {
   if (heavy.length) options.push(['carry', { who: one(heavy.map((x) => called(w, p, x))) }]);
   const medicine = free ? own.filter((i) => i.kind === 'medicine') : [];
   if (medicine.length) options.push(['treat', { who: one([p.name, ...near.map((o) => o.name)]), item: one(medicine.map(label)) }]);
-  options.push(['act', { what: text(260, 8), minutes: whole(lo, 240) }], ['wait', { minutes: whole(lo, 180) }]);
+  options.push(['act', { what: text(260, 8), minutes: whole(lo, most(240)) }], ['wait', { minutes: whole(lo, most(180)) }]);
 
   // The body has the last word: nobody dies of thirst with a bottle in their hand, and nobody stays awake for ever.
   const plain = { eat: food.filter(harmless(p)), drink: drink.filter(harmless(p)) };
@@ -109,7 +138,7 @@ export function legalMoves(w: World, p: Person, mute = false): Schema {
   return { anyOf: options.filter((o) => !must || o[0] === must).map(([id, params]) => {
     // Settled first, or a quarrel ends with a knife whoever it is: the model follows the mood of a scene and forgets who it plays.
     // Everything stays open to everybody, but only somebody who has just said that they would hurt a person can attack one, and only somebody who would kill takes a knife to them.
-    const properties: Record<string, unknown> = { ...(near.length && { limit: text(110, 2), would_hurt: id === 'attack' ? { const: 'yes' } : { enum: ['no', 'yes'] } }), thought: text(420, 10), action: { const: code(t, id) }, ...params };
+    const properties: Record<string, unknown> = { ...(urge && { urge_done: urge.tried ? { enum: ['no', 'yes'] } : { const: 'no' }, urge_step: text(110, 2) }), ...(near.length && { ...(!urge && { limit: text(110, 2) }), would_hurt: id === 'attack' ? { const: 'yes' } : { enum: ['no', 'yes'] } }), thought: text(420, 10), action: { const: code(t, id) }, ...params };
     if (near.length && !mute) properties.words = speech(t.quotes, 400, id !== 'say');
     if (near.length) properties.feelings = { type: 'array', minItems: moved.length ? 1 : 0, maxItems: 2, items: { type: 'object', additionalProperties: false, required: ['who', 'change', 'reason'], properties: { who: one((moved.length ? moved : near).map((o) => o.name)), change: whole(-30, 30), reason: text(160, 3) } } };
     properties.mood = text(40, 3);
@@ -131,6 +160,7 @@ export function proper(w: World, p: Person, m: Move): Move {
   for (const k of ['thought', 'words', 'plan', 'mood'] as const) if (bad(out[k])) out[k] = '';
   if (out.feelings) out.feelings = out.feelings.map((f) => (improperOfChild(f.reason) && (!grown(p) || !grown(byName(w, p, f.who) ?? p)) ? { ...f, reason: '' } : f));
   if (bad(out.what, true)) return wait();
+  if (moveId(out.action) === 'attack') return hunts(w, p, out);
   if (moveId(out.action) === 'act' && LOVES.test(out.what ?? '')) {
     const near = others(w, p).filter(grown), named = near.find((o) => new Set(out.what!.split(/[^\p{L}\p{N}-]+/u)).has(o.name)), o = named ?? (near.length === 1 ? near[0] : undefined);
     if (o && !mayLove(w, p, o)) return wait();
@@ -168,12 +198,16 @@ export function perform(w: World, p: Person, m: Move): Outcome {
   p.sleeping = false;
   if (m.mood) p.mood = m.mood;
   if (m.plan) p.plan = m.plan;
-  if (m.thought) { log('thought', m.thought); remember(p, w.t, mem.thought(m.thought), 0.4); }
+  if (p.urge) { if (m.urge_done === 'yes' || !urgeOf(w, p)) delete p.urge; else p.urge.tried = true; }
+  // Whoever reads their own words again and again goes on saying them. What they have thought or said in the last two hours is no news to anybody.
+  const before = (head: string) => p.memories.filter((x) => w.t - x.t <= 120 && x.text.startsWith(head)).map((x) => x.text.slice(head.length)).slice(-5), same = !!m.thought && before(mem.thought('')).some((x) => echoes(x, m.thought));
+  if (m.thought && !same) { log('thought', m.thought); remember(p, w.t, mem.thought(m.thought), 0.4); }
 
   // Stage directions in brackets and stray quotation marks are not speech.
   const words = m.words?.replace(/\([^)]*\)|\*[^*]*\*/g, '').replace(/^[\s„“”"»«]+|[\s„“”"»«]+$/g, '').trim();
-  if (words && others(w, p).length && (id === 'say' || words.length > 1)) {
-    const to = byName(w, p, id === 'say' || id === 'give' ? m.to : m.who);
+  const to = byName(w, p, id === 'say' || id === 'give' ? m.to : m.who), stale = !!words && [null, ...(to ? [to.name] : [])].some((n) => before(mem.said(n, '\0').split('\0')[0]!).some((x) => echoes(x, words)));
+  if (stale || (same && (id === 'wait' || id === 'search' || id === 'act'))) p.rut = Math.min((p.rut ?? 0) + 1, 6); else delete p.rut;
+  if (words && !stale && others(w, p).length && (id === 'say' || words.length > 1)) {
     const quiet = id === 'say' && !!m.quiet && !!to;
     log('speech', words, 0, to?.id ?? null, quiet ? { quiet: true } : {});
     remember(p, w.t, mem.said(to?.name ?? null, words), 0.8);
@@ -218,7 +252,7 @@ export function perform(w: World, p: Person, m: Move): Outcome {
       const o = doorsOf(w, p).find((x) => x.name === m.place); if (!o) return { events, minutes: 1 };
       turnKey(o, id === 'lock'); p.doing = (id === 'lock' ? doing.locking : doing.unlocking)(o.name); return { events, minutes: brief };
     }
-    case 'say': return { events, minutes: brief };
+    case 'say': if (stale) { p.doing = doing.watching; return { events, minutes: lo * (1 + p.rut!) }; } return { events, minutes: brief };
     case 'go': {
       const to = w.places.find((x) => x.name === m.place && here?.exits.includes(x.id));
       if (!to) return { events, minutes: 1 };
@@ -229,11 +263,15 @@ export function perform(w: World, p: Person, m: Move): Outcome {
       if (load && !liftable(w, load, team)) return { events, minutes: 1 };
       witness(w, p, (o) => (load ? mem.carriedOff(p.name, called(w, o, load), to.name) : mem.left(p.name, to.name)), load ? 3 : 0.5, skip);
       log('move', load ? e.carriesOff(p.name, called(w, p, load), hereName, to.name) : e.goes(p.name, hereName, to.name), load ? 2 : 0, load?.id ?? null);
+      const left = others(w, p); meets(p, left, p.placeId); for (const o of left) if (!o.sleeping) meets(o, [p], to.id);
       travel(w, p, to); p.doing = load ? doing.carrying(plainly(w, load)) : doing.arriving(to.name);
       for (const c of along) { travel(w, c, to); log('move', f.takes(p.name, c.name, to.name), 0, c.id); if (!c.sleeping) remember(c, w.t, f.tookYou(p.name, to.name), 1); if (!infant(c)) { c.doing = doing.arriving(to.name); c.nextAt = Math.min(c.nextAt, w.t + beat(w) + 1); } }
       if (load) for (const x of team) { remember(x, w.t, mem.youCarried(what!, to.name), 3); x.needs.fatigue = clamp(x.needs.fatigue + 12 / team.length, 0, 100); }
       witness(w, p, (o) => (load ? mem.carriedIn(p.name, called(w, o, load), to.name) : mem.cameIn(p.name, to.name)), load ? 4 : 0.5, skip);
       if (load?.alive && !load.sleeping) remember(load, w.t, mem.liftsYou(p.name), 3);
+      const there = others(w, p); meets(p, there, to.id); for (const o of there) if (!o.sleeping) meets(o, [p], to.id);
+      // Whoever does not remember that they went to somebody sets out for them again.
+      if (!load) remember(p, w.t, mem.youCame(to.name, there.filter((o) => !along.includes(o)).map((o) => o.name)), 1);
       const traps = [...team, ...(load?.alive ? [load] : [])].flatMap((x) => entered(w, x));
       const curious = others(w, p).filter((o) => !o.sleeping)[0];
       if (curious && to.quietUntil <= w.t) curious.nextAt = Math.min(curious.nextAt, w.t + 2 * beat(w));
@@ -315,9 +353,16 @@ export function perform(w: World, p: Person, m: Move): Outcome {
       log('action', e.wakes(p.name, o.name), 0, o.id); return { events, minutes: brief };
     }
     case 'search': {
+      // Whoever says that they look next door goes there, even if the form still says here.
+      const beside = here && !p.bound && !lockedIn(p) ? ways(w, here, p).map((o) => o.name) : [], where = m.place && m.place !== hereName ? m.place : headsFor(`${m.thought} ${words ?? ''}`, beside);
+      if (where) {
+        const went = perform(w, p, { thought: '', action: 'go', place: where }); events.push(...went.events); if (place(w, p.placeId) === here) return { ...went, events };
+        const then = perform(w, p, { thought: '', action: 'search', place: where, minutes: m.minutes }); return { ...then, events: [...events, ...then.events], traps: [...went.traps ?? [], ...then.traps ?? []] };
+      }
       const min = clamp(m.minutes ?? lo, lo, 90);
       const found = w.items.filter((i) => i.placeId === p.placeId && i.hiddenBy && i.hiddenBy !== p.id && i.qty > 0).filter(() => random(w) < 0.25 + min / 120);
       for (const i of found) i.hiddenBy = null;
+      if (!found.length) (p.searched ??= {})[p.placeId] = w.t;
       const list = found.map((i) => count(i.qty, i.name)).join(', ');
       log('action', found.length ? e.finds(p.name, hereName, list) : e.findsNothing(p.name, hereName), found.length ? 2 : 0);
       remember(p, w.t, found.length ? mem.youFound(hereName, list) : mem.youFoundNothing(hereName), found.length ? 3.5 : 1);
@@ -329,7 +374,8 @@ export function perform(w: World, p: Person, m: Move): Outcome {
     }
     case 'attack': {
       const o = byName(w, p, m.who); if (!o) return { events, minutes: 1 };
-      const tool = itemsOf(w, p.id).find((i) => known(i) === m.with), weak = o.sleeping || helpless(w, o);
+      // Whoever means to kill does not leave the weapon they carry in their pocket.
+      const tool = itemsOf(w, p.id).find((i) => known(i) === m.with) ?? (m.would_kill === 'yes' ? itemsOf(w, p.id).find((i) => i.kind === 'weapon') : undefined), weak = o.sleeping || helpless(w, o);
       const strength = (x: Person) => (0.4 + x.health / 160 - x.needs.fatigue / 400) * might(x);
       const hit = weak || random(w) < clamp(0.45 + strength(p) * 0.5 - strength(o) * 0.3, 0.15, 0.95);
       const damage = Math.round((tool?.kind === 'weapon' ? 28 : tool ? 18 : 8) * (0.5 + random(w)) * (weak ? 1.6 : 1) * might(p));

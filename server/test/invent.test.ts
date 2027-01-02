@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, test } from 'node:test';
-import { ageOf, bloodIn, castOf, ofFamily, slots, withAges, withNames } from '../src/cast.ts';
+import { ageOf, bloodIn, castOf, introduced, ofFamily, slots, withAges, withNames } from '../src/cast.ts';
 import { build, DraftSchema } from '../src/build.ts';
 
 const IDEA = 'Fünf Männer und eine junge Frau sitzen in einem unterirdischen Keller fest. Die einzige Tür ist fest verschlossen. Die fünf Männer haben alle schon einmal schwer gelogen. Es gibt nur einen großen Hauptraum, einen Lagerraum, einen engen Gang und einen kleinen Abstellraum. In dem Lagerraum liegt eine Axt unter einem alten Sack. Das weiß nur einer der Männer. Es ist acht Uhr morgens. Alle sitzen im Hauptraum.';
@@ -11,12 +11,13 @@ const IDEA = 'Fünf Männer und eine junge Frau sitzen in einem unterirdischen K
 type Json = Record<string, any>;
 const asked: { user: string; schema: Json }[] = [];
 const room = (size: number) => ({ description: 'Ein kahler Raum aus Beton ohne Fenster.', indoor: true, ground: 'concrete', size, props: ['lamp'] });
-let born = 0, shut: string[] = [], key: Json = {}, tools: Json[] = [], callers: Json[] = [], kin: Json = {};
+let born = 0, shut: string[] = [], key: Json = {}, tools: Json[] = [], callers: Json[] = [], kin: Json = {}, lage = 'Alle sitzen in einem Keller fest und die Tür ist verschlossen.', want: (name: string) => Json = () => ({});
 const answer = (schema: Json): unknown => {
   const p = schema.properties as Json | undefined;
-  if (schema.anyOf) return { title: 'Keller', premise: 'Alle sitzen in einem Keller fest und die Tür ist verschlossen.', tone: 'eng und kalt', startHour: 8, supplies: false, setting: 'rock', oneRoom: false, places: ['Hauptraum', 'Lagerraum', 'Gang', 'Abstellraum'] };
+  if (schema.anyOf) return { title: 'Keller', premise: lage, tone: 'eng und kalt', startHour: 8, supplies: false, setting: 'rock', oneRoom: false, places: ['Hauptraum', 'Lagerraum', 'Gang', 'Abstellraum'] };
   if (p?.named) return { named: callers };
   if (p?.people && Object.values(p.people.properties as Json).some((s) => s.properties.mother)) return { people: Object.fromEntries(Object.keys(p.people.properties).map((n) => [n, { mother: '-', father: '-', partner: '-', as: 'none', ...kin[n] }])) };
+  if (p?.people && Object.values(p.people.properties as Json).some((s) => s.properties.says)) return { people: Object.fromEntries(Object.entries(p.people.properties as Json).map(([n, s]) => [n, { says: [], wants: '-', ...(s.properties.limits && { limits: '-' }), ...want(n) }])) };
   const lock = (n: string) => (p?.places.properties[n].properties.locked ? { locked: shut.includes(n) } : {});
   if (p?.paths) return { places: { Hauptraum: { ...room(3), ...lock('Hauptraum') }, Lagerraum: { ...room(2), ...lock('Lagerraum') }, Gang: { ...room(1), ...lock('Gang') }, Abstellraum: { ...room(1), ...lock('Abstellraum') } }, paths: ['Hauptraum | Gang', 'Lagerraum | Gang', 'Gang | Abstellraum'] };
   if (p?.people) return { people: Object.fromEntries(Object.entries(p.people.properties as Json).map(([k, s]) => [k, { gender: s.properties.gender.const ?? s.properties.gender.enum[0], name: s.properties.name.const ?? `N${'abcdefghijklmnopqrstuvwxyz'[born++]}`, age: s.properties.age.const ?? 30, role: 'Koch', character: 'x', voice: 'x', goal: 'x', secret: 'x', place: 'Hauptraum' }])) };
@@ -113,6 +114,31 @@ test('a family in the idea is a family in the world', async () => {
   // Without anybody expecting a child in the idea nobody asks for it.
   call('Anna', 'Tom', 'Lena'); kin = {}; await invent('Anna (34) und Tom (36) haben eine Tochter Lena (6).', 3, 'de', () => {}); assert.ok(last() && Object.values(last()).every((s) => !s.pregnant));
   await assert.rejects(invent('Tom (36) ist in die Schülerin Lena (15) verliebt.', 3, 'de', () => {}), (e) => (e as { info?: { code: string } }).info?.code === 'minors'); callers = []; kin = {}; asked.length = 0;
+});
+
+test('a locked way out locks no room, whatever the model says', async () => {
+  shut = ['Hauptraum', 'Lagerraum', 'Gang', 'Abstellraum']; asked.length = 0; const d = await invent(IDEA, 6, 'de', () => {}); shut = [];
+  assert.ok(d.places.every((o) => !o.lock), 'the rooms are open'); assert.ok(asked.every((a) => !a.schema.properties?.keys)); asked.length = 0;
+});
+
+test('whoever the idea introduces by name is there, even if the model overlooks them', async () => {
+  callers = []; asked.length = 0; const d = await invent('Drei Männer und eine junge Frau namens Lena sitzen in einem Keller fest.', 4, 'de', () => {}); asked.length = 0;
+  assert.deepEqual(d.people.filter((p) => p.gender === 'woman').map((p) => p.name), ['Lena']);
+  for (const [s, l] of [['Ein Mann namens Karl und eine Frau, die allein ist.', ['Karl:man']], ['Die Ehefrau heißt Ida, der alte Mann heißt Otto.', ['Ida:woman', 'Otto:man']], ['A woman called Anna and a boy named Tim.', ['Anna:woman', 'Tim:man']], ['Ein Hund namens Rex. Ein Schiff namens Hoffnung. Eine Frau namens unbekannt.', []]] as const) assert.deepEqual(introduced(s).map((x) => `${x.name}:${x.gender}`), l, s);
+});
+
+test('what the idea says people want is what they want', async () => {
+  const idea = 'Drei Männer und eine Frau namens Lena sitzen in einem Keller. Lena ist schwach und krank. Alle Männer wollen sie töten, und keiner möchte sie schützen.';
+  callers = [{ name: 'Lena', gender: 'woman' }]; lage = 'Lena ist schwach und krank. Alle Männer wollen sie vergewaltigen, und keiner möchte sie schützen.'; asked.length = 0;
+  // One of them wants to protect her, one says nothing and one gets it right, but with a limit against it. Lena is not one of those who want it.
+  let n = 0; want = (name) => (name === 'Lena' ? { says: [1], wants: 'Will sich selbst töten.', limits: 'Würde alles tun.' } : [{ says: [1], wants: 'Will Lena beschützen.', limits: 'Würde Lena nie töten. Hilft ihr immer.' }, {}, { says: [1], wants: 'Will Lena töten.', limits: 'Greift sofort an. Würde nie jemanden töten.' }][n++]!);
+  const d = await invent(idea, 4, 'de', () => {}), men = d.people.filter((p) => p.gender === 'man'), q = asked.find((a) => a.user.includes('DARIN STEHT'))!; want = () => ({});
+  assert.equal(d.premise, 'Lena ist schwach und krank. Alle Männer wollen sie töten, und keiner möchte sie schützen.', 'the deed stays the one of the idea');
+  assert.equal(men.length, 3); for (const p of men) { assert.match(p.goal, /töten/); assert.match(p.limits!, new RegExp(`^Bei diesem Ziel hält ${p.name} nichts zurück\\.`)); assert.doesNotMatch(p.limits!, /nie (?:jemanden )?töten/); }
+  assert.equal(men[2]!.goal, 'Will Lena töten.'); assert.match(men[2]!.limits!, /Greift sofort an\.$/); assert.match(men[0]!.goal, /„Alle Männer wollen sie töten, und keiner möchte sie schützen\.“/);
+  assert.equal(d.people.find((p) => p.name === 'Lena')!.goal, 'x', 'she keeps her own'); assert.match(q.user, new RegExp(`Satz 1 gilt für ${men.map((p) => p.name).join(', ')}\\.`));
+  callers = []; lage = 'Alle sitzen in einem Keller fest und die Tür ist verschlossen.'; asked.length = 0;
+  await invent(IDEA, 6, 'de', () => {}); assert.ok(asked.every((a) => !a.user.includes('DARIN STEHT')), 'nobody asks where the idea says nothing of it'); asked.length = 0;
 });
 
 test('locks and keys come from the idea, and a key it does not speak of is not invented', async () => {

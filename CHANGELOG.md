@@ -4,6 +4,33 @@ All notable changes to this project are listed here. The format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.7.0] - 2027-01-02
+
+### Added
+
+- Doors open and close with a click, on the door in the picture or on the name of a room. A locked door opens at once, and with an open one you choose which of its rooms you lock.
+- Changing the language of the people in a draft translates everything that is written in it, names of places and things included.
+
+### Changed
+
+- A new world speaks the language its idea is written in, whatever the interface is set to. Texts and room names that the model writes in another language all the same are translated before you see the draft.
+- People see who is a man and who is a woman and how old everybody is, and they have their goal in front of them with every decision.
+- Searching asks where: here or next door, and for some hours not again where nothing was found. Whoever looks next door walks there.
+- An event for people who want, think or feel something, such as "everybody who wants to protect Lena", is checked against what each of them really wants.
+
+### Fixed
+
+- What the idea says people want is what they want. "All the men want to kill her" becomes the goal of every one of them, with limits that do not rule it out. Before, everybody thought up a goal of their own, and some protected her.
+- A new world no longer makes another deed out of the one in the idea.
+- Somebody the idea introduces by name, such as "a young woman called Lena", is always there under that name. Before, the model overlooked it now and then, and everybody looked for somebody who did not exist.
+- "The only door is locked" locks the way out and no longer every single room. Only rooms the idea itself calls locked are.
+- A whispered thought becomes the person's own will. "He wants to leave" was taken for a thought about somebody else. Now it comes before limits, goal and plan until it is done or a day has passed. It also leaves no time for searching or waiting for hours.
+- Whoever is after somebody who is not in the room goes to look for them. Before, they attacked whoever happened to be there. They also know where they last saw them, and that they have just walked to somebody.
+- Whoever means to kill uses the weapon they carry, and no longer their bare hands.
+- What others want to do to somebody no longer becomes that person's own goal.
+- People no longer repeat the same thoughts, sentences and searches for hours. What somebody has just said or thought is not said again and wakes nobody, and they are told that they are going round in circles.
+- The text and the picture agree on where somebody is. Nobody is told to be in a room that is locked for them, whoever goes into another room and stays is there, and whoever looks in and comes back walks there and back.
+
 ## [0.6.1] - 2027-01-02
 
 ### Fixed

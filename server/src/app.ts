@@ -17,6 +17,8 @@ import { LONGEST } from './jump.ts';
 import * as mind from './mind.ts';
 import { improper } from './minors.ts';
 import { type Message, Sim } from './sim.ts';
+import { translate } from './tongue.ts';
+import { languageOf } from './words.ts';
 
 const TYPES: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
@@ -83,7 +85,8 @@ export function createApp(store: Store, dataDir = config.dataDir) {
         res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' });
         const send = (o: unknown) => res.write(`${JSON.stringify(o)}\n`);
         try {
-          const draft = await mind.invent(b.idea, b.count, b.language, (stage) => send({ stage }), gone.signal);
+          // A world speaks the language its idea is written in, whatever the interface is set to.
+          const draft = await mind.invent(b.idea, b.count, languageOf(b.idea) ?? b.language, (stage) => send({ stage }), gone.signal);
           send({ id: await store.saveDraft(b.idea, draft) });
         } catch (e) { if (!gone.signal.aborted) send({ error: errorInfo(e) }); }
         res.end();
@@ -91,6 +94,11 @@ export function createApp(store: Store, dataDir = config.dataDir) {
       }
       case 'GET drafts/:id': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); return d; }
       case 'PUT drafts/:id': await store.updateDraft(id, await body(req, DraftSchema)); return { ok: true };
+      case 'POST drafts/:id/translate': {
+        const { language } = await body(req, z.object({ language: z.enum(LANGUAGES) })), d = await store.draft(id); if (!d) throw new UserError('no_draft');
+        const gone = new AbortController(); res.on('close', () => gone.abort());
+        const draft = checked(DraftSchema, await translate(checked(DraftSchema, d.draft), language, d.idea, gone.signal)); await store.updateDraft(id, draft); return { draft };
+      }
       case 'DELETE drafts/:id': await store.deleteDraft(id); return { ok: true };
       case 'POST drafts/:id/start': { const d = await store.draft(id); if (!d) throw new UserError('no_draft'); const draft = checked(DraftSchema, d.draft); const run = await store.createRun(draft.title, build(draft), draft.modelUrl); await (await sim(run)).start(); return { id: run }; }
       case 'GET runs': return (await Promise.all((await store.runs()).map(async (r) => ({ ...r, running: sims.has(r.id) ? (await sim(r.id)).status.running : false }))));

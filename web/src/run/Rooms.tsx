@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { Lock, LockOpen } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { keysOf, type KeySpot } from '../../../server/src/doors.ts';
 import { GROUNDS, type Place, type World } from '../../../server/src/world.ts';
 import type { Act } from '../api.ts';
 import { useT } from '../i18n/index.tsx';
-import { sideAt } from '../stage/Stage.ts';
+import { type Door, sideAt } from '../stage/Stage.ts';
 import { Segments, useToast } from '../ui/ui.tsx';
 
 /** What a lock is like in a form. `null` for the key means that there is none, and no lock at all is an open place. */
@@ -63,6 +64,18 @@ function Locks({ w, act, people, places }: { w: World; act: Act; people: Choice[
     <LockFields value={v} onChange={(x) => setDraft({ v: x })} people={holder ? [...people, [holder.id, holder.name]] : people} places={outside(places, o.id, spot)} first={spot} />
     {!v && spot && <small>{t.keyStays}</small>}{v && !v.key && <small>{t.noneHelp}</small>}
     <button type="button" className="btn primary" disabled={!!v === !!o.locked && !moved} onClick={() => void save()}>{t.save}</button></div>;
+}
+
+/** What a click on a door or on the name of a room offers. A locked door opens at once, an open one is shut by locking one of the rooms it belongs to. */
+export function DoorMenu({ w, act, door, at, onClose }: { w: World; act: Act; door: Door; at: { x: number; y: number }; onClose: () => void }) {
+  const t = useT().lock, box = useRef<HTMLDivElement>(null), rooms = door.places.flatMap((id) => w.places.find((o) => o.id === id) ?? []), shut = rooms.filter((o) => o.locked), nowhere = door.out || (rooms.length === 1 && !rooms[0]!.exits.length);
+  useEffect(() => { box.current?.querySelector('button')?.focus(); const f = (e: Event) => { if (e instanceof KeyboardEvent ? e.key === 'Escape' : !box.current?.contains(e.target as Node)) onClose(); }; addEventListener('pointerdown', f); addEventListener('keydown', f); return () => { removeEventListener('pointerdown', f); removeEventListener('keydown', f); }; }, [onClose]);
+  const turn = async (list: typeof rooms, locked: boolean) => { onClose(); for (const o of list) if (!await act({ type: 'lock', place: o.id, locked }, (locked ? t.nowLocked : t.nowOpen)(o.name))) return; };
+  return <div ref={box} className="menu door-menu" role="dialog" aria-label={t.door} style={{ left: `clamp(8px, ${Math.round(at.x)}px, calc(100% - 268px))`, top: `clamp(64px, ${Math.round(at.y + 8)}px, calc(100% - 190px))` }}>
+    <b>{rooms.map((o) => o.name).join(' / ')}</b>
+    {nowhere && <small>{t.wayOut}</small>}
+    {shut.length ? <button type="button" onClick={() => void turn(shut, false)}><LockOpen size={16} />{rooms.length > 1 ? t.unlock : t.unlockOne(rooms[0]!.name)}</button>
+      : !nowhere && <>{rooms.map((o) => <button type="button" key={o.id} onClick={() => void turn([o], true)}><Lock size={16} />{t.lockOne(o.name)}</button>)}<small>{t.all}</small></>}</div>;
 }
 
 /** Adds rooms to a living world, and locks and unlocks the ones that are there. */

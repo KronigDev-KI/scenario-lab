@@ -39,9 +39,13 @@ export type Person = {
   /** Poison, illness and open wounds: health lost per hour, from one moment to another. A wound names its cause. */
   ill?: { from: number; until: number; harm: number; cause?: string }[];
   /** Whom this person knows to be dead: false for remains they could not recognise. When they last saw each of the others. */
-  knows?: Record<string, boolean>; seen?: Record<string, number>;
+  knows?: Record<string, boolean>; seen?: Record<string, number>; /** In which place they last knew somebody to be. */ met?: Record<string, string>;
   /** The dead and the helpless can be carried. */
   carriedBy?: string[]; body?: Body;
+  /** A thought the user has put into their head. It comes before everything else until it is done. `tried`: they have acted on it at least once. */
+  urge?: { text: string; t: number; tried?: true };
+  /** When somebody last searched a place and found nothing, and how often in a row they wanted to say or think the same again. */
+  searched?: Record<string, number>; rut?: number;
   /* Everything below came with 0.6 and is missing in older worlds. */
   gender?: Gender;
   /** The moment they were born, negative for everybody who was there before the world. Their age follows from it. */

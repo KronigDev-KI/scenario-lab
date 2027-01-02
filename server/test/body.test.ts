@@ -94,6 +94,11 @@ test('flesh goes bad unless somebody preserves it, and what is cooked from it ke
   assert.equal(w.items.find((i) => i.name === 'Eintopf')!.from, tom.id);
 });
 
+test('whoever means to kill uses the weapon they carry', () => {
+  const how = (would_kill: 'yes' | 'no') => { const { w, mara, lea } = morgue(); w.items.push({ ...w.items[0]!, id: 'blade', name: 'Messer', kind: 'weapon', qty: 1, placeId: null, ownerId: lea.id, hiddenBy: null }); return perform(w, lea, { ...thinks, action: 'attack', who: mara.name, would_kill, with: 'bloße Hände' }).events.find((e) => e.kind === 'fight')!.text; };
+  assert.match(how('yes'), /Messer/); assert.match(how('no'), /bloßen Händen/);
+});
+
 test('bones can be taken, passed on and used as a weapon', () => {
   const { w, mara, tom, lea } = morgue(); advance(w, 60 * DAY); assert.equal(stageOf(w, tom), 'bones'); assert.equal(smellAt(w, tom.placeId), 0);
   enact(w, act(mara), verdict({ bodies: [{ who: 'Tom', done: [], takes: [{ part: 'bone', qty: 2 }] }] }));

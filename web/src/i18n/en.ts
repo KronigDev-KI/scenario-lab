@@ -28,7 +28,7 @@ export const en: UiTexts = {
   },
 
   editor: {
-    loading: 'Loading draft …', title: 'Title', setting: 'Surroundings', saved: 'Saved', saving: 'Saving …', start: 'Bring to life', starting: 'Starting …', incomplete: 'Something is missing or invalid',
+    loading: 'Loading draft …', title: 'Title', setting: 'Surroundings', saved: 'Saved', saving: 'Saving …', translating: 'Translating …', start: 'Bring to life', starting: 'Starting …', incomplete: 'Something is missing or invalid',
     premise: 'Starting point', tone: 'Mood', begins: 'Begins', language: 'Language of the people', people: 'People', unnamed: 'No name', name: 'Name', age: 'Age', role: 'Role', character: 'Character', voice: 'How they speak', goal: 'Goal', limits: 'Limits: what comes easily, what only under pressure, what never', secret: 'Secret', startsHere: 'Starts here', removePerson: 'Remove', addPerson: 'Add person', newPerson: 'New', newRole: 'unknown',
     places: 'Places', placeName: 'Name of the place', ground: 'Ground', size: 'Size', sizes: ['Small', 'Medium', 'Large'], indoor: 'Indoors', description: 'Description', addProp: '+ Furnishing', addPropLabel: 'Add furnishing', ways: 'Ways to', addPlace: 'Add place', newPlace: 'New place',
     things: 'Things', kind: 'Kind', amount: 'Amount', place: 'Place', hidden: 'Hidden', addThing: 'Add thing', newThing: 'New thing',
@@ -68,6 +68,7 @@ export const en: UiTexts = {
   lock: {
     label: 'Access', open: 'Open', locked: 'Locked', key: 'Key', none: 'There is no key', person: 'Key is with', place: 'Key lies here', hidden: 'Key is hidden here', save: 'Apply',
     noneHelp: 'Only somebody who breaks the door open gets in or out.', keyStays: 'The key stays where it is.', nowLocked: (n) => `Locked: ${n}`, nowOpen: (n) => `Open: ${n}`,
+    door: 'Door', unlock: 'Unlock', unlockOne: (n) => `Unlock ${n}`, lockOne: (n) => `Lock ${n}`, hint: 'Lock or unlock this door', all: 'This shuts every door of that room. Set the key under “Lock rooms”.', wayOut: 'There is no room behind this door yet. You can add one under “Add a room”.',
   },
   room: {
     title: 'Add a room', locks: 'Lock rooms', text: 'Description of the new room', placeholder: 'What kind of room? e.g. A small wine cellar with old barrels', next: 'Connected to', how: 'How does it come into the world?', now: 'Appears now', always: 'Has always been there',
